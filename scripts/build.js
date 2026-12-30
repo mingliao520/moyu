@@ -1,0 +1,11 @@
+const fs = require('fs');
+const path = require('path');
+const root = path.resolve(__dirname, '..');
+const required = ['main.js', 'preload.js', 'src/index.html', 'src/renderer.js', 'src/styles.css'];
+for (const file of required) {
+  const full = path.join(root, file);
+  if (!fs.existsSync(full)) throw new Error(`缺少构建文件: ${file}`);
+}
+const out = path.join(root, 'build');
+fs.mkdirSync(out, { recursive: true });
+console.log(`Build check passed: ${required.length} files`);

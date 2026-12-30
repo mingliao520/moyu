@@ -1,0 +1,54 @@
+{
+  "name": "moyu-desktop",
+  "version": "1.0.0",
+  "description": "桌面摸鱼 - 桌面式个人工作收纳盒",
+  "main": "main.js",
+  "author": "mingliao520",
+  "license": "MIT",
+  "scripts": {
+    "dev": "electron . --dev",
+    "start": "electron .",
+    "build": "node scripts/build.js",
+    "dist": "npm run build && electron-builder --win nsis portable --x64",
+    "dist:dir": "npm run build && electron-builder --win dir --x64"
+  },
+  "devDependencies": {
+    "electron": "^34.3.3",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.moyu.desktop",
+    "productName": "摸鱼神器",
+    "artifactName": "摸鱼神器-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "package.json",
+      "README.md"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "摸鱼神器-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "摸鱼神器"
+    },
+    "portable": {
+      "artifactName": "摸鱼神器-${version}-便携版.${ext}"
+    }
+  }
+}
