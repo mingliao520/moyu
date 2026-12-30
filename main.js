@@ -5,10 +5,12 @@ const popupStyles = require('./src/popup');
 const { checkDirectory, preparePath, storageError } = require('./src/storage');
 const { pathToFileURL } = require('node:url');
 const { createVideoView } = require('./src/video-view');
+const { windowOptions, createDesktopWindow } = require('./src/desktop-window');
 const desktopURL = pathToFileURL(path.join(__dirname, 'src/index.html')).href;
 
 let mainWindow;
 let videoView;
+let desktopWindow;
 const isDev = process.argv.includes('--dev');
 const launcherTypes = ['newFolder', 'todoLauncher', 'noteLauncher'];
 const defaultConfig = {
@@ -16,7 +18,7 @@ const defaultConfig = {
   items: [],
   folders: [],
   pinnedIds: [],
-  desktop: { mode: 'desktop', layout: 'grid', iconSize: 74, showLabels: true, locked: false, page: 0, pages: 1 },
+  desktop: { window: windowOptions(), mode: 'desktop', layout: 'grid', iconSize: 74, showLabels: true, locked: false, page: 0, pages: 1 },
   background: { type: 'twilight', color: '#111827', color2: '#312e81', image: '', gif: '', video: '', fit: 'cover', blur: 0, opacity: 1, overlay: 0.12, themeName: '暮色山湖' },
   widgets: ['clock', 'todo', 'note', 'calendar', 'recent', 'system', 'date', 'profile', 'search', 'add', ...launcherTypes, 'settings', 'favorites', 'video'].map(type => ({
     id: type, type, visible: !['date', 'system', 'favorites', 'video'].includes(type), opacity: .86
@@ -41,6 +43,7 @@ function mergeConfig(input) {
       if (value && typeof value === 'object' && !Array.isArray(value)) result[key] = { ...fallback, ...value };
     } else if (typeof value === typeof fallback) result[key] = value;
   }
+  result.desktop.window = windowOptions(result.desktop.window);
   Object.assign(result.settings, popupStyles.normalize(result.settings));
   const name = result.settings.username;
   result.settings.username = typeof name === 'string' ? name.replace(/[\r\n]+/g, ' ').trim() : '';
@@ -100,18 +103,16 @@ function saveConfig(value) {
     return { ok: true };
   } catch (error) { return { ok: false, error: error.message }; }
 }
-function displayBounds() {
-  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-  return display.workArea;
-}
 function createWindow() {
-  const workArea = displayBounds();
+  desktopWindow = createDesktopWindow(screen, readConfig().desktop.window);
+  const workArea = desktopWindow.bounds();
   mainWindow = new BrowserWindow({
     x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height,
-    minWidth: 760, minHeight: 520, frame: false, titleBarStyle: 'hidden',
+    minWidth: 320, minHeight: 420, maximizable: false, frame: false, titleBarStyle: 'hidden',
     autoHideMenuBar: true, skipTaskbar: true, show: false, backgroundColor: '#111827',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false }
   });
+  desktopWindow.attach(mainWindow);
   mainWindow.setMenu(null);
   mainWindow.webContents.on('will-navigate', event => event.preventDefault());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -134,11 +135,7 @@ function createWindow() {
 app.whenReady().then(() => {
   storage = readStorage();
   createWindow();
-  const fitWindow = () => {
-    if (!mainWindow || mainWindow.isFullScreen()) return;
-    const display = screen.getDisplayMatching(mainWindow.getBounds());
-    mainWindow.setBounds(display.workArea);
-  };
+  const fitWindow = () => desktopWindow.fit();
   screen.on('display-metrics-changed', fitWindow);
   screen.on('display-removed', fitWindow);
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
@@ -155,6 +152,8 @@ function handleDesktop(channel, handler) {
     return handler(event, ...args);
   });
 }
+handleDesktop('window:configure', (_event, options) => desktopWindow.configure(options));
+handleDesktop('window:drag', (_event, command) => desktopWindow.move(command));
 handleDesktop('video:control', (_event, command, data) => videoView.control(command, data));
 handleDesktop('config:load', () => readConfig());
 handleDesktop('config:save', (_event, value) => saveConfig(value));

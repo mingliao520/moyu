@@ -11,6 +11,7 @@
   let storage;
   let searchQuery = '';
   let selectedId = null;
+  let cancelWindowGesture;
   let toastTimer;
   let saveTimer;
   let pendingWallpaper;
@@ -258,12 +259,15 @@
     loadIcons(desktopItems);
     const empty = $('emptyState');
     const start = Math.max(0, ...boxes.map((b) => b.x + b.w));
-    empty.classList.toggle('hidden', !!items.length || (width - start < 128 && !q));
+    const bottom = Math.max(0, ...boxes.map((b) => b.y + b.h));
+    const below = width - start < 128 && height - bottom >= 88;
+    empty.classList.toggle('hidden', !!items.length || (width - start < 128 && !below && !q));
     empty.classList.toggle('compact', width - start < 258);
-    empty.style.left = (width + start) / 2 + 'px';
+    empty.style.left = (below ? (navigation?.x ?? width) / 2 : (width + start) / 2) + 'px';
+    empty.style.top = below ? (height + bottom) / 2 + 'px' : '';
     empty.querySelector('strong').textContent = q ? '清除搜索' : '添加项目';
     empty.querySelector('p').textContent = q ? '没有匹配的项目' : '也可以将应用、文件或文件夹拖到桌面';
-    if (!items.length && q && width - start < 258) empty.style.left = width - 70 + 'px';
+    if (!items.length && q && !below && width - start < 258) empty.style.left = width - 70 + 'px';
     indicator.classList.toggle('hidden', pages.length === 1);
     indicator.innerHTML = `<button aria-label="上一页" ${pageIndex ? '' : 'disabled'}>${glyph('left')}</button>
       <span aria-label="第 ${pageIndex + 1} 页，共 ${pages.length} 页">${pageIndex + 1}<span>${pages.length}</span></span>
@@ -442,13 +446,14 @@
       { label: '添加组件', run: () => widgetGallery(x, y) },
       { label: '搜索项目', run: focusSearch },
       { label: '打开设置', run: openSettings },
+      ...(config.desktop.window.position ? [{ label: '桌面归位', run: resetWindow }] : []),
       { label: config.desktop.mode === 'desktop' ? '切换工作台模式' : '切换桌面模式', run: toggleMode },
       {
-        label: config.desktop.locked ? '解锁布局' : '锁定布局',
+        label: config.desktop.locked ? '解锁图标和组件' : '锁定图标和组件',
         run: () => {
           config.desktop.locked = !config.desktop.locked;
           itemsChanged();
-          notify(config.desktop.locked ? '布局已锁定' : '布局已解锁');
+          notify(config.desktop.locked ? '图标和组件已锁定' : '图标和组件已解锁');
         },
       },
       { label: '重载桌面', run: reloadApp },
@@ -609,6 +614,7 @@
   }
 
   function openModal(title, body, actions = [], options = {}) {
+    cancelWindowGesture?.();
     closeProfileSearch();
     applyPopupStyle();
     modalLayer.innerHTML = `<div class="modal ${options.small ? 'small' : ''}" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
@@ -1698,7 +1704,20 @@
   }
   function layoutSettings() {
     const d = config.desktop;
-    return `<div class="preference-list">
+    return `<div class="preference-list layout-settings">
+      <section class="window-settings">
+        <div class="width-row">
+          <div class="window-title">桌面宽度<button class="reset-link" id="resetWindow" title="桌面归位（Ctrl+Shift+Home）">${glyph('reset')}归位</button></div>
+          <div class="width-choices" role="radiogroup" aria-label="桌面宽度">
+            <label><input type="radio" name="windowWidth" value="full" ${d.window.width === 'full' ? 'checked' : ''}><span>全宽 100%</span></label>
+            <label><input type="radio" name="windowWidth" value="half" ${d.window.width === 'half' ? 'checked' : ''}><span>半宽 50%</span></label>
+          </div>
+        </div>
+        <label class="switch-row window-lock">
+          <span>锁定桌面位置<small>关闭后，长按桌面空白处 0.4 秒可拖动窗口。</small></span>
+          <input type="checkbox" role="switch" id="windowLocked" ${d.window.locked ? 'checked' : ''} />
+        </label>
+      </section>
       <div class="preference-row">
         <div><label for="layoutType">布局方式</label><small>拖动桌面项目时对齐网格，或自由放置。</small></div>
         <div class="form-row"><select id="layoutType"><option value="grid" ${d.layout === 'grid' ? 'selected' : ''}>网格吸附</option><option value="free" ${d.layout === 'free' ? 'selected' : ''}>自由布局</option></select></div>
@@ -1711,7 +1730,7 @@
         <input type="checkbox" id="showLabels" ${d.showLabels ? 'checked' : ''} />
       </label>
       <label class="preference-row switch-row">
-        <span>锁定桌面布局<small>固定桌面项目和普通组件，视频小窗仍可移动和缩放。</small></span>
+        <span>锁定图标和组件<small>固定图标和普通组件，视频小窗仍可移动和缩放。</small></span>
         <input type="checkbox" id="locked" ${d.locked ? 'checked' : ''} />
       </label>
     </div>`;
@@ -1914,6 +1933,11 @@
       });
     }
     if (tab === 'layout') {
+      for (const choice of modalLayer.querySelectorAll('input[name="windowWidth"]')) {
+        choice.onchange = () => configureWindow({ width: choice.value, position: null });
+      }
+      on('windowLocked', 'change', (e) => configureWindow({ locked: e.target.checked }));
+      on('resetWindow', 'click', resetWindow);
       refreshRange($('iconSize'), 'px');
       on('layoutType', 'change', (e) => {
         config.desktop.layout = e.target.value;
@@ -1965,6 +1989,7 @@
         if (result.ok) {
           player.reset();
           config = result.config;
+          await window.moyu.configureWindow(config.desktop.window);
           closeModal();
           renderAll();
           debounceSave();
@@ -1982,6 +2007,90 @@
     }
   }
 
+  async function configureWindow(changes) {
+    cancelWindowGesture?.();
+    const options = config.desktop.window;
+    Object.assign(options, changes);
+    await window.moyu.configureWindow(options);
+    debounceSave();
+  }
+  function resetWindow() {
+    configureWindow({ position: null });
+    notify('桌面已归位');
+  }
+
+  // Capture only bare wallpaper. Icons, controls and widget gestures keep
+  // their original behavior regardless of the desktop window lock.
+  appRoot.addEventListener('pointerdown', (event) => {
+    if (
+      busy ||
+      !config ||
+      config.desktop.window.locked ||
+      cancelWindowGesture ||
+      event.button !== 0 ||
+      !event.isPrimary ||
+      !menu.classList.contains('hidden') ||
+      ![appRoot, desktop, desktopItems].includes(event.target)
+    )
+      return;
+    const { pointerId, clientX, clientY } = event;
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    let moving = false;
+    let frame = 0;
+    const timer = setTimeout(() => {
+      moving = true;
+      appRoot.classList.add('moving-window');
+      window.moyu.dragWindow('start');
+    }, 400);
+    function finish(commit) {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      controller.abort();
+      cancelWindowGesture = null;
+      appRoot.classList.remove('moving-window');
+      if (appRoot.hasPointerCapture(pointerId)) appRoot.releasePointerCapture(pointerId);
+      if (!moving) return;
+      const prefs = config.desktop.window;
+      window.moyu.dragWindow(commit ? 'end' : 'cancel').then((position) => {
+        if (position && prefs === config.desktop.window) {
+          prefs.position = position;
+          debounceSave();
+        }
+      });
+    }
+    cancelWindowGesture = () => finish(false);
+    appRoot.setPointerCapture(pointerId);
+    appRoot.addEventListener(
+      'pointermove',
+      (e) => {
+        if (e.pointerId !== pointerId) return;
+        if (!(e.buttons & 1)) return finish(false);
+        if (!moving) {
+          if (Math.hypot(e.clientX - clientX, e.clientY - clientY) > 6) finish(false);
+          return;
+        }
+        if (!frame)
+          frame = requestAnimationFrame(() => {
+            frame = 0;
+            window.moyu.dragWindow('move');
+          });
+      },
+      options
+    );
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      appRoot.addEventListener(
+        name,
+        (e) => {
+          if (e.pointerId === pointerId) finish(name === 'pointerup');
+        },
+        options
+      );
+    }
+    window.addEventListener('blur', cancelWindowGesture, options);
+    window.addEventListener('resize', cancelWindowGesture, options);
+    appRoot.addEventListener('contextmenu', cancelWindowGesture, options);
+  });
   function renderAll() {
     explorer.close();
     searchQuery = '';
@@ -2066,6 +2175,7 @@
     if (e.key === 'Escape') {
       if (e.isComposing) return;
       if (!quickSearch.classList.contains('hidden')) return closeProfileSearch(true);
+      if (cancelWindowGesture) return cancelWindowGesture();
       if (cancelWidgetGesture) return cancelWidgetGesture();
       if (!menu.classList.contains('hidden')) hideMenu();
       else if (!modalLayer.classList.contains('hidden')) closeModal();
@@ -2075,6 +2185,17 @@
         clearSearch();
         $('searchInput')?.blur();
       }
+    }
+    if (
+      config &&
+      e.ctrlKey &&
+      e.shiftKey &&
+      e.key === 'Home' &&
+      !e.target.closest?.('textarea,input,[contenteditable]')
+    ) {
+      e.preventDefault();
+      hideMenu();
+      return resetWindow();
     }
     if ((e.ctrlKey || e.metaKey) && modalLayer.classList.contains('hidden') && config) {
       if (e.key.toLowerCase() === 'k') {

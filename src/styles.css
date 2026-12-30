@@ -22,6 +22,8 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 .app::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(#08102844,transparent 20%), rgba(0,0,0,var(--bg-overlay, .12)); pointer-events: none; }
 .widget button:hover { background-color: #ffffff22; }
 .todo-form:focus-within { border-color: #aaaaff; background: #212845b8; }
+.app.moving-window, .app.moving-window * { cursor: grabbing !important; }
+#desktopItems { touch-action: none; }
 .desktop { position: absolute; inset: 8px; outline: none !important; }
 .desktop-items, .widgets { position: absolute; inset: 0; }
 .desktop-item { position: absolute; padding: 6px 3px; display: flex; flex-direction: column; align-items: center; gap: 4px; border-radius: 15px; cursor: default; transition: background .16s; }
@@ -132,6 +134,17 @@ input, textarea, select { outline: 0; border: 0; background: none; }
   .done-empty span { width: 22px; height: 22px; font-size: 14px; }
   .todo .widget-body { gap: 3px; }
 }
+@container (max-height: 125px) {
+  .calendar .widget-header, .todo .widget-header, .note .widget-header { height: 26px; }
+  .calendar .widget-body { padding-bottom: 4px; overflow-y: auto; }
+  .calendar-grid { min-height: calc((1 + var(--rows)) * 10px); font-size: 10px; }
+  .todo .done-empty { display: none; }
+  .clock-date { font-size: 11px; }
+}
+@container (max-height: 53px) {
+  .clock-date { display: none; }
+  .clock-time { font-size: 26px; }
+}
 @container (max-width: 258px) {
   .widget-header { padding: 0 10px; gap: 2px; }
   .widget-title { font-size: 12px; gap: 5px; }
@@ -159,7 +172,6 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 .toast.show { opacity:1; transform:translate(-50%,0); }
 .hidden { display:none !important; }
 .context-menu { max-height: calc(100vh - 12px); overflow: auto; }
-@media (max-width: 700px) { .desktop-item { width:80px; } .item-icon { width:52px; height:52px; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }

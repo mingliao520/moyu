@@ -76,3 +76,23 @@
 .recent-row .folder-art { height: 1.3em; }
 
 #explorerIcon { display: flex; }
+
+/* Leave the window buttons and folder operations reachable on half desktops. */
+@media (max-width: 620px) {
+  .explorer { width: calc(100% - 16px); left: 8px; --columns: minmax(0,1fr) 88px; }
+  .explorer-tab { min-width: 0; }
+  .explorer-actions { padding-inline: 6px; gap: 2px; }
+  .explorer-actions button { padding-inline: 6px; }
+  .folder-columns > :last-child, .folder-entry > span:last-child { display: none; }
+  #folderSide { width: 122px; }
+  #folderSide button { padding-inline: 6px; gap: 6px; }
+}
+@media (max-width: 440px) {
+  .explorer-caption button { width: 36px; }
+  .explorer-nav { padding-inline: 5px; }
+  .explorer-nav > button { width: 26px; }
+  .address, .folder-search { padding-inline: 5px; gap: 3px; }
+  .address .glyph, #folderCrumb, #folderSide { display: none; }
+  .explorer-actions :is(#folderAdd, #folderEdit, #folderReturn) .glyph { display: none; }
+  .explorer-actions button { padding-inline: 4px; font-size: 12px; }
+}

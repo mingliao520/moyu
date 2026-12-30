@@ -20,7 +20,12 @@ const desktopLayout = (() => {
   function defaultBoxes(visible, width, height, mode) {
     const gap = 8;
     const col = Math.floor(clamp(width * (mode === 'workbench' ? 0.29 : 0.227), 218, 374));
-    const panelWidth = Math.min(2 * col + gap, width - 144);
+    // In narrow half-width windows keep a row below the widgets for shortcuts
+    // and pagination. A side column would leave too little room for the calendar.
+    const narrow = width < 570;
+    const panelLimit = narrow ? width : width - 144;
+    const panelWidth = narrow ? width : Math.min(2 * col + gap, panelLimit);
+    const panelHeight = narrow ? height - iconDimensions({ iconSize: 110, showLabels: true }).h - gap : height;
     const half = Math.floor((panelWidth - gap) / 2);
     const shown = new Set(visible.map((w) => w.type));
     const active = (types) => types.filter((type) => shown.has(type));
@@ -40,9 +45,9 @@ const desktopLayout = (() => {
 
     const rows = [active(['clock', 'todo']), active(['calendar', 'note'])];
     const cards = active(['recent', 'favorites', 'system', 'date']);
-    const split = cards.length === 4 && panelWidth < 630 && height >= 450;
+    const split = cards.length === 4 && panelWidth < 630 && panelHeight >= 450;
     const footerRows = split ? [cards.slice(0, 2), cards.slice(2)] : cards.length ? [cards] : [];
-    const innerHeight = Math.min(height - toolHeight, Math.round(clamp(width * 0.5, 540, 770)));
+    const innerHeight = Math.min(panelHeight - toolHeight, Math.round(clamp(width * 0.5, 540, 770)));
     const footer = Math.round(clamp(innerHeight * (split ? 0.13 : 0.153), 66, 114));
     const main = innerHeight - footerRows.length * (footer + gap);
     const boxes = {};
@@ -51,7 +56,7 @@ const desktopLayout = (() => {
     };
     for (const [i, group] of rows.entries()) {
       const x = rows[0].length ? i * (half + gap) : 0;
-      const high = Math.round(i === 0 ? main * 0.37 : main * 0.56);
+      const high = i === 0 ? Math.round(main * 0.37) : Math.max(Math.round(main * 0.56), Math.min(106, main - 50));
       if (group.length === 2) {
         put(group[0], x, 0, half, high);
         put(group[1], x, high + gap, half, main - high - gap);
@@ -66,7 +71,7 @@ const desktopLayout = (() => {
       Object.keys(boxes).length ? Math.max(...Object.values(boxes).map((b) => b.y + b.h)) + gap : 0;
     for (const row of footerRows) {
       const y = below();
-      const span = Math.min(width - 144, Math.max(panelWidth, row.length * 150 + (row.length - 1) * gap));
+      const span = Math.min(panelLimit, Math.max(panelWidth, row.length * 150 + (row.length - 1) * gap));
       const cell = Math.floor((span + gap) / row.length) - gap;
       row.forEach((type, i) => put(type, i * (cell + gap), y, cell, footer));
     }
