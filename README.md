@@ -50,4 +50,4 @@ npm run dist
 - `src/styles.css` 桌面、Dock、组件和设置面板样式
 - `src/renderer.js` 项目管理、拖拽、主题、组件和交互逻辑
 - `scripts/build.js` 构建检查
-- `build/icon.ico` Windows 应用图标
+- `build/icon.svg` 应用图标源文件

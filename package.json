@@ -38,7 +38,6 @@
         { "target": "nsis", "arch": ["x64"] },
         { "target": "portable", "arch": ["x64"] }
       ],
-      "icon": "build/icon.ico",
       "artifactName": "摸鱼神器-${version}-${arch}.${ext}"
     },
     "nsis": {
