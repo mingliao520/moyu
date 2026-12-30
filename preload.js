@@ -1,4 +1,5 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { canCollect, withinFolder } = require('./src/storage');
 contextBridge.exposeInMainWorld('moyu', {
   videoControl: (command, data) => ipcRenderer.invoke('video:control', command, data),
   onVideoState: (callback) => ipcRenderer.on('video:state', (_event, state) => callback(state)),
@@ -6,6 +7,11 @@ contextBridge.exposeInMainWorld('moyu', {
   saveConfig: (config) => ipcRenderer.invoke('config:save', config),
   systemInfo: () => ipcRenderer.invoke('system:info'),
   chooseFiles: (options) => ipcRenderer.invoke('dialog:files', options),
+  storageInfo: () => ipcRenderer.invoke('storage:info'),
+  chooseStorage: () => ipcRenderer.invoke('storage:choose', false),
+  disableStorage: () => ipcRenderer.invoke('storage:choose', true),
+  canCollect: (source, directory) => canCollect(source) && !withinFolder(directory, source),
+  preparePath: (source) => ipcRenderer.invoke('storage:prepare', source),
   chooseFolder: () => ipcRenderer.invoke('dialog:folder'),
   chooseImage: () => ipcRenderer.invoke('dialog:image'),
   filePath: (file) => webUtils.getPathForFile(file),

@@ -8,6 +8,7 @@
   const modalLayer = $('modalLayer');
   const toast = $('toast');
   let config;
+  let storage;
   let searchQuery = '';
   let selectedId = null;
   let toastTimer;
@@ -22,11 +23,11 @@
       (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[c]
     );
   const escAttr = escapeHtml;
-  const notify = (message) => {
+  const notify = (message, duration = 2600) => {
     clearTimeout(toastTimer);
     toast.textContent = message;
     toast.classList.add('show');
-    toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+    if (duration) toastTimer = setTimeout(() => toast.classList.remove('show'), duration);
   };
   const { clamp, widgetLayout, desktopItemsLayout, moveWidget, resizeWidget } = desktopLayout;
   const titles = {
@@ -237,10 +238,13 @@
         ${config.desktop.showLabels ? '<div class="item-name">' + escapeHtml(item.name) + '</div>' : ''}
         ${item.missing ? '<span class="item-badge">!</span>' : ''}`;
       const isFolder = ['folder', 'directory'].includes(item.type);
-      el.addEventListener('click', (event) => {
+      function select() {
         selectedId = item.id;
         desktopItems.querySelector('.selected')?.classList.remove('selected');
         el.classList.add('selected');
+      }
+      el.addEventListener('click', (event) => {
+        select();
         if (isFolder && event.detail <= 1) openItem(item);
       });
       if (!isFolder) el.addEventListener('dblclick', () => openItem(item));
@@ -249,6 +253,7 @@
       });
       el.addEventListener('contextmenu', (e) => {
         e.preventDefault();
+        select();
         showItemMenu(e.clientX, e.clientY, item);
       });
       el.addEventListener('dragstart', (e) => {
@@ -332,7 +337,7 @@
       .map((action, index) =>
         action === 'divider'
           ? '<div style="height:1px;background:#ffffff14;margin:4px 5px"></div>'
-          : `<button data-action="${index}" class="${action.danger ? 'danger' : ''}">${action.label}</button>`
+          : `<button data-action="${index}" data-shortcut="${action.shortcut || ''}" class="${action.danger ? 'danger' : ''}">${action.label}</button>`
       )
       .join('');
     menu.classList.remove('hidden');
@@ -347,9 +352,61 @@
     );
   }
   const hideMenu = () => menu.classList.add('hidden');
+  function setFolderName(folder, name) {
+    folder.name = name;
+    for (const entry of config.items) {
+      if (entry.type === 'folder' && entry.target === folder.id) entry.name = name;
+    }
+  }
+  function renameItem(item) {
+    const folder = item.type === 'folder' && getFolder(item.target);
+    function submit() {
+      const input = $('renameName');
+      const name = input.value.trim();
+      if (!name) {
+        input.focus();
+        return notify('请输入显示名称');
+      }
+      if (folder) setFolderName(folder, name);
+      else item.name = name;
+      closeModal();
+      itemsChanged();
+      const row = [...document.querySelectorAll(explorer.visible() ? '.folder-entry' : '.desktop-item')].find(
+        (el) => el.dataset.id === item.id
+      );
+      row?.focus({ preventScroll: true });
+      saveNow().then((ok) => {
+        if (ok) notify('已重命名');
+      });
+    }
+    openModal(
+      '重命名',
+      `<div class="form-row"><label for="renameName">显示名称</label>
+        <input id="renameName" autocomplete="off" spellcheck="false" aria-describedby="renameHint">
+        <span id="renameHint" class="form-help">${folder ? '同步更新这个收纳文件夹的名称。' : '仅修改显示名称，保留原文件名和打开路径。'}</span></div>`,
+      [{ label: '取消' }, { label: '确定', className: 'primary-button', run: submit }],
+      { small: true, icon: folder ? 'folder' : 'file' }
+    );
+    const input = $('renameName');
+    input.value = item.name;
+    input.focus();
+    input.select();
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        submit();
+      }
+    };
+  }
   function showItemMenu(x, y, item) {
+    const canCollect =
+      storage.directory &&
+      ['image', 'file'].includes(item.type) &&
+      window.moyu.canCollect(item.target, storage.directory);
     showMenu(x, y, [
       { label: '打开', run: () => openItem(item) },
+      { label: '重命名', shortcut: 'F2', run: () => renameItem(item) },
+      ...(canCollect ? [{ label: '复制到收纳目录', run: () => collectExisting(item) }] : []),
       {
         label: config.pinnedIds.includes(item.id) ? '从常用项目移除' : '固定到常用项目',
         run: () => toggleFavorite(item),
@@ -387,6 +444,9 @@
     showMenu(x, y, [
       { label: '添加项目', run: openAddItem },
       { label: '新建文件夹', run: openNewFolder },
+      storage.directory
+        ? { label: '打开收纳目录', run: openStorage }
+        : { label: '设置收纳目录', run: () => openSettings('data') },
       { label: '添加组件', run: () => widgetGallery(x, y) },
       { label: '搜索项目', run: focusSearch },
       { label: '打开设置', run: openSettings },
@@ -421,7 +481,7 @@
     };
     if (
       !config.settings.confirmDelete ||
-      confirm(`确定删除“${item.name}”吗？\n只会移除桌面快捷方式，不会删除原文件。`)
+      confirm(`确定删除“${item.name}”吗？\n仅移除桌面快捷方式，原文件和收纳目录中的文件都会保留。`)
     )
       actuallyRemove();
   }
@@ -448,26 +508,89 @@
     );
   }
 
-  async function addPaths(paths, parentId = null, position = {}) {
-    if (!paths.length) return;
-    const additions = await Promise.all(
-      paths.map(async (target) => {
-        const kind = await window.moyu.pathKind(target);
-        return {
-          id: uid(),
-          name: itemName(target),
-          type: kind.kind === 'folder' ? 'directory' : fileType(target),
-          target,
-          parentId,
-          ...position,
-        };
-      })
-    );
+  async function openStorage() {
+    const target = storage.directory;
+    if ((await window.moyu.pathKind(target)).kind === 'folder') {
+      const result = await window.moyu.openItem({ type: 'directory', target });
+      if (result.ok) return;
+    }
+    notify('无法打开收纳目录，请检查设备或在设置中更换目录');
+  }
+  // Serialize disk copies, including when several files have the same name.
+  // Do not allow a reload, a second submit or a config swap mid-import.
+  async function prepareFiles(paths) {
+    const ready = [],
+      failures = [];
+    busy = true;
+    appRoot.inert = modalLayer.inert = true;
+    let index = 0;
+    const progress = () =>
+      notify('正在添加 ' + (index + 1) + ' / ' + paths.length + '　' + itemName(paths[index]), 0);
+    let showProgress = false;
+    const timer = setTimeout(() => {
+      showProgress = true;
+      progress();
+    }, 350);
+    try {
+      for (const source of paths) {
+        try {
+          const file = await window.moyu.preparePath(source);
+          if (file.error) failures.push(itemName(source) + '：' + file.error);
+          else ready.push(file);
+        } catch (error) {
+          failures.push(itemName(source) + '：' + error.message);
+        }
+        index++;
+        if (showProgress && index < paths.length) progress();
+      }
+    } finally {
+      clearTimeout(timer);
+      busy = false;
+      appRoot.inert = !modalLayer.classList.contains('hidden');
+      modalLayer.inert = false;
+    }
+    if (failures.length)
+      notify(
+        (paths.length > 1 ? '已添加 ' + ready.length + ' 个，失败 ' + failures.length + ' 个。' : '') +
+          failures[0],
+        6000
+      );
+    return { ready, failed: failures.length > 0 };
+  }
+  async function collectExisting(item) {
+    if (busy) return;
+    const {
+      ready: [file],
+    } = await prepareFiles([item.target]);
+    if (!file) return;
+    if (!file.copied) return notify('此项目无需重复收纳');
+    item.target = file.target;
+    item.missing = false;
+    itemsChanged();
+    if (await saveNow()) notify('已改用收纳目录中的副本，原文件已保留');
+  }
+  async function addPaths(paths, parentId = null, position = {}, details = {}) {
+    if (!paths.length || busy) return;
     if (parentId && !getFolder(parentId)) return notify('目标收纳文件夹已移除');
-    config.items.push(...additions);
+    const { ready, failed } = await prepareFiles(paths);
+    if (!ready.length) return;
+    for (const { target, kind } of ready) {
+      config.items.push({
+        id: uid(),
+        name: details.name || itemName(target),
+        note: details.note || '',
+        type: kind === 'folder' ? 'directory' : fileType(target),
+        target,
+        parentId,
+        ...position,
+      });
+    }
+    if ($('newTarget')) closeModal();
     if (searchQuery) clearSearch();
     itemsChanged();
-    notify('已添加 ' + paths.length + ' 个项目');
+    const copies = ready.filter((file) => file.copied).length;
+    if ((await saveNow()) && !failed)
+      notify('已添加 ' + ready.length + ' 个项目' + (copies ? '，已收纳 ' + copies + ' 个文件' : ''));
   }
 
   const explorer = createExplorer({
@@ -537,17 +660,38 @@
 
   function openAddItem() {
     if (searchQuery) clearSearch();
-    let selectedPath = '';
-    const body = `<div class="form-row"><label>项目类型</label><select id="newType"><option value="file">文件或 EXE</option><option value="folder">文件夹</option><option value="url">网页网址</option><option value="internal">软件功能</option></select></div><div class="form-row" id="targetRow"><label>路径或网址</label><div style="display:flex;gap:7px"><input id="newTarget" placeholder="选择文件，或输入 https://…"/><button class="secondary-button" id="chooseTarget">选择</button></div></div><div class="form-row"><label>显示名称</label><input id="newName" placeholder="留空则自动使用文件名" /></div><div class="form-row"><label>备注</label><textarea id="newNote" placeholder="可选，例如启动参数或用途"></textarea></div>`;
+    const hint = storage.directory
+      ? '图片、文档等会复制到收纳目录，应用仍从原位置打开。'
+      : '当前仅保存快捷方式，可在“设置 → 数据”中开启文件收纳。';
+    const body = `<div class="form-row"><label for="newType">项目类型</label>
+        <select id="newType"><option value="file">文件或 EXE</option><option value="folder">文件夹</option><option value="url">网页网址</option><option value="internal">软件功能</option></select>
+      </div>
+      <div class="form-row" id="targetRow">
+        <label for="newTarget">文件路径</label>
+        <div style="display:flex;gap:7px"><input id="newTarget" placeholder="选择文件或输入完整路径"/><button class="secondary-button" id="chooseTarget">选择</button></div>
+        <div class="form-help" id="storageHint" title="${escAttr(storage.directory)}">${hint}</div>
+      </div>
+      <div class="form-row"><label for="newName">显示名称</label><input id="newName" placeholder="留空则自动使用文件名" /></div>
+      <div class="form-row"><label for="newNote">备注</label><textarea id="newNote" placeholder="可选，例如文件用途"></textarea></div>`;
     openModal('添加项目', body, [
       { label: '取消', className: 'secondary-button' },
       {
         label: '添加到桌面',
         className: 'primary-button',
-        run: () => {
+        run: async () => {
           const type = $('newType').value;
           const target = $('newTarget').value.trim();
           if (!target) return notify('请先选择路径或填写网址');
+          if (type === 'file' || type === 'folder') {
+            if (type === 'folder' && (await window.moyu.pathKind(target)).kind !== 'folder')
+              return notify('请选择有效的文件夹');
+            return addPaths(
+              [target],
+              null,
+              {},
+              { name: $('newName').value.trim(), note: $('newNote').value.trim() }
+            );
+          }
           if (type === 'url') {
             try {
               const url = new URL(target);
@@ -561,7 +705,7 @@
             name:
               $('newName').value.trim() ||
               (type === 'url' ? target.replace(/^https?:\/\//, '').split('/')[0] : itemName(target)),
-            type: type === 'file' ? fileType(target) : type === 'folder' ? 'directory' : type,
+            type,
             target,
             note: $('newNote').value.trim(),
             parentId: null,
@@ -573,8 +717,11 @@
         },
       },
     ]);
-    $('newType').addEventListener('change', async () => {
+    $('newType').addEventListener('change', () => {
       const type = $('newType').value;
+      $('newName').placeholder = '留空则自动生成名称';
+      $('storageHint').classList.toggle('hidden', type !== 'file');
+      $('chooseTarget').classList.toggle('hidden', !['file', 'folder'].includes(type));
       $('targetRow').querySelector('label').textContent =
         type === 'url'
           ? '网页网址'
@@ -582,35 +729,22 @@
             ? '文件夹路径'
             : type === 'internal'
               ? '功能标识'
-              : '路径或网址';
+              : '文件路径';
       $('newTarget').placeholder =
         type === 'internal' ? '例如 search、note、calendar 或 todo' : type === 'url' ? 'https://…' : '选择路径';
     });
     $('chooseTarget').addEventListener('click', async () => {
       const type = $('newType').value;
+      let selectedPath;
       if (type === 'folder') selectedPath = await window.moyu.chooseFolder();
       else if (type === 'file') {
         const paths = await window.moyu.chooseFiles({ multiple: true });
-        if (paths.length > 1) {
-          paths.forEach((target) =>
-            config.items.push({
-              id: uid(),
-              name: itemName(target),
-              type: fileType(target),
-              target,
-              parentId: null,
-            })
-          );
-          closeModal();
-          itemsChanged();
-          notify(`已批量添加 ${paths.length} 个项目`);
-          return;
-        }
+        if (paths.length > 1) return addPaths(paths);
         selectedPath = paths[0];
       }
       if (selectedPath) {
         $('newTarget').value = selectedPath;
-        if (!$('newName').value) $('newName').value = itemName(selectedPath);
+        $('newName').placeholder = itemName(selectedPath);
       }
     });
   }
@@ -647,11 +781,8 @@
           label: '保存',
           className: 'primary-button',
           run: () => {
-            folder.name = $('folderName').value.trim() || folder.name;
+            setFolderName(folder, $('folderName').value.trim() || folder.name);
             folder.color = $('folderColor').value;
-            for (const item of config.items) {
-              if (item.type === 'folder' && item.target === folder.id) item.name = folder.name;
-            }
             closeModal();
             itemsChanged();
             notify('文件夹已更新');
@@ -1374,7 +1505,7 @@
     loadIcons(list);
   }
 
-  function openSettings() {
+  function openSettings(initialTab) {
     const tabs = [
       ['appearance', 'palette', '外观'],
       ['layout', 'layout', '布局'],
@@ -1421,7 +1552,7 @@
       btn.onclick = () => showTab(btn.dataset.tab);
     });
     content.oninput = content.onchange = debounceSave;
-    showTab('appearance');
+    showTab(initialTab === 'data' ? 'data' : 'appearance');
   }
   function widgetSettings() {
     return (
@@ -1579,7 +1710,21 @@
     </div>`;
   }
   function dataSettings() {
-    return `<div class="preference-list">
+    const enabled = Boolean(storage.directory);
+    const path = storage.directory || storage.error || '未设置 · 当前仅保存快捷方式';
+    return `<div class="preference-list data-settings">
+      <div class="storage-panel">
+        <div class="storage-heading">
+          <div>${glyph('folder')}本地收纳目录</div>
+          <div class="storage-actions">
+            ${enabled ? '<button class="secondary-button" id="openStorage">打开目录</button>' : ''}
+            ${enabled || storage.error ? '<button class="secondary-button" id="disableStorage">停用</button>' : ''}
+            <button class="primary-button" id="chooseStorage">${enabled ? '更换目录' : '选择文件夹'}</button>
+          </div>
+        </div>
+        <div class="storage-path" title="${escAttr(path)}">${escapeHtml(path)}</div>
+        <div class="form-help">启用后，新添加的图片、文档等会自动复制，原件保留。应用、快捷方式和文件夹仍从原位置打开。</div>
+      </div>
       <div class="preference-row">
         <div>导出桌面配置<small>保存桌面布局、弹窗样式、笔记和项目路径，不复制原文件。</small></div>
         <button class="secondary-button" id="exportConfig" aria-label="导出桌面配置">导出配置</button>
@@ -1719,6 +1864,27 @@
       });
     }
     if (tab === 'data') {
+      const changeStorage = async (disable) => {
+        const result = await (disable ? window.moyu.disableStorage() : window.moyu.chooseStorage());
+        if (result.canceled) return;
+        if (result.error) return notify(result.error);
+        const wasEnabled = Boolean(storage.directory);
+        storage = result;
+        if ($('chooseStorage')) {
+          $('settingsContent').innerHTML = dataSettings();
+          wireSettings('data');
+        }
+        notify(
+          disable
+            ? '已停用自动收纳，已有文件保留在原处'
+            : wasEnabled
+              ? '已更换目录，已有文件保留在原处'
+              : '已启用自动收纳，可右键已有文件进行复制'
+        );
+      };
+      on('chooseStorage', 'click', () => changeStorage(false));
+      on('disableStorage', 'click', () => changeStorage(true));
+      on('openStorage', 'click', openStorage);
       on('exportConfig', 'click', async () => {
         const result = await window.moyu.exportConfig(config);
         if (result.ok) notify('桌面配置已导出');
@@ -1803,6 +1969,29 @@
   });
   document.addEventListener('keydown', (e) => {
     if (busy) return;
+    if (
+      e.key === 'F2' &&
+      !e.isComposing &&
+      !e.altKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      modalLayer.classList.contains('hidden') &&
+      quickSearch.classList.contains('hidden') &&
+      menu.classList.contains('hidden')
+    ) {
+      const focus = e.target === document ? document.activeElement : e.target;
+      const target = focus.closest('.desktop-item,.folder-entry,[data-pin],[data-recent]');
+      const selected =
+        focus === document.body || focus === desktop
+          ? document.querySelector(explorer.visible() ? '.folder-entry.selected' : '.desktop-item.selected')
+          : null;
+      const row = target || selected;
+      if (!row) return;
+      const item = itemById(row.dataset.id || row.dataset.pin || row.dataset.recent);
+      if (!item) return;
+      e.preventDefault();
+      return renameItem(item);
+    }
     if (e.key === 'Escape') {
       if (e.isComposing) return;
       if (!quickSearch.classList.contains('hidden')) return closeProfileSearch(true);
@@ -1857,7 +2046,8 @@
   });
   (async () => {
     appRoot.inert = true;
-    config = await window.moyu.loadConfig();
+    [config, storage] = await Promise.all([window.moyu.loadConfig(), window.moyu.storageInfo()]);
+    if (storage.error) notify(storage.error);
     renderAll();
     appRoot.inert = false;
     setInterval(updateClock, 1000);

@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, screen } = require('electron
 const path = require('path');
 const fs = require('fs');
 const popupStyles = require('./src/popup');
+const { checkDirectory, preparePath, storageError } = require('./src/storage');
 const { pathToFileURL } = require('node:url');
 const { createVideoView } = require('./src/video-view');
 const desktopURL = pathToFileURL(path.join(__dirname, 'src/index.html')).href;
@@ -66,6 +67,20 @@ function safeWrite(file, value) {
   fs.writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8');
   try { fs.renameSync(tmp, file); } catch { fs.copyFileSync(tmp, file); fs.unlinkSync(tmp); }
 }
+// Only the local directory picker can set a copy destination. Imported
+// desktop layouts must never change where future files will be written.
+const storageFile = () => path.join(app.getPath('userData'), 'storage.json');
+function readStorage() {
+  try {
+    const { directory } = JSON.parse(fs.readFileSync(storageFile(), 'utf8'));
+    if (typeof directory === 'string' && (!directory || path.isAbsolute(directory))) return { directory };
+    throw new Error();
+  } catch (error) {
+    if (error.code === 'ENOENT') return { directory: '' };
+    return { directory: '', error: '无法读取收纳设置，请在设置中重新选择目录或停用收纳' };
+  }
+}
+let storage;
 function readConfig() {
   try {
     if (!fs.existsSync(dataFile())) { safeWrite(dataFile(), defaultConfig); return clone(defaultConfig); }
@@ -117,6 +132,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  storage = readStorage();
   createWindow();
   const fitWindow = () => {
     if (!mainWindow || mainWindow.isFullScreen()) return;
@@ -150,6 +166,27 @@ handleDesktop('dialog:files', async (_event, options = {}) => {
 handleDesktop('dialog:folder', async () => {
   const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] });
   return result.canceled ? null : result.filePaths[0];
+});
+handleDesktop('storage:info', () => storage);
+handleDesktop('storage:choose', async (_event, disable) => {
+  try {
+    let directory = '';
+    if (disable !== true) {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: '选择本地收纳目录', buttonLabel: '使用此文件夹', properties: ['openDirectory', 'createDirectory']
+      });
+      if (result.canceled || !result.filePaths[0]) return { canceled: true };
+      directory = await checkDirectory(result.filePaths[0]);
+    }
+    safeWrite(storageFile(), { directory });
+    storage = { directory };
+    return storage;
+  } catch (error) { return { error: '无法设置收纳目录，' + storageError(error) }; }
+});
+handleDesktop('storage:prepare', async (_event, source) => {
+  if (storage.error) return { error: storage.error };
+  try { return await preparePath(source, storage.directory); }
+  catch (error) { return { error: storageError(error) }; }
 });
 handleDesktop('dialog:image', async () => {
   const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'], filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'] }] });
