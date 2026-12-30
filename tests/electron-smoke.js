@@ -39,6 +39,23 @@ app.on('web-contents-created', (_event, contents) => {
       })()`);
       assert.ok(result[0] >= 28 && result[0] <= 31);
       assert.deepEqual(result.slice(1), [true, true, '原有内容']);
+      const names = await contents.executeJavaScript(`(() => {
+        const label = document.getElementById('displayName');
+        const values = [label.textContent];
+        document.getElementById('settingsButton').click();
+        const field = document.getElementById('username');
+        for (const name of ['海风', '  ', '  小鱼 <OK>  ']) {
+          field.value = name;
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+          values.push(label.textContent);
+        }
+        document.querySelector('[data-tab="layout"]').click();
+        document.querySelector('[data-tab="appearance"]').click();
+        values.push(document.getElementById('username').value);
+        document.getElementById('modalClose').click();
+        return values;
+      })()`);
+      assert.deepEqual(names, ['用户', '海风', '用户', '小鱼 <OK>', '小鱼 <OK>']);
       await contents.executeJavaScript(`(() => {
         const note = document.querySelector('.note-area');
         note.value += '，退出前输入';
@@ -56,6 +73,7 @@ app.once('will-quit', () => {
   clearTimeout(timeout);
   const config = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (
+    config.settings.username !== '小鱼 <OK>' ||
     config.note !== '原有内容，退出前输入' ||
     config.background.color !== '#102030' ||
     config.dock.visible !== false
@@ -64,7 +82,7 @@ app.once('will-quit', () => {
     app.exit(1);
     return;
   }
-  console.log('PASS: legacy config, setting visibility, calendar, note, save and quit');
+  console.log('PASS: legacy config, username, setting visibility, calendar, note, save and quit');
 });
 process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 require('../main.js');

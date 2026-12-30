@@ -940,9 +940,26 @@
       '<span class="form-help wide">仅恢复组件位置，保留显示状态、笔记、待办和快捷方式。</span></div>'
     );
   }
+  function renderUsername() {
+    const label = $('displayName');
+    const name = config.settings.username || '用户';
+    label.textContent = name;
+    label.title = name;
+  }
+
   function appearanceSettings() {
     const bg = config.background;
-    return `<div class="settings-grid"><div id="preview" class="background-preview wide"></div><div class="form-row"><label>背景类型</label><select id="bgType"><option value="twilight" ${bg.type === 'twilight' ? 'selected' : ''}>暮色山湖</option><option value="gradient" ${bg.type === 'gradient' ? 'selected' : ''}>渐变</option><option value="color" ${bg.type === 'color' ? 'selected' : ''}>纯色</option><option value="image" ${bg.type === 'image' ? 'selected' : ''}>本地图片</option></select></div><div class="form-row"><label>主题名称</label><input id="themeName" value="${escAttr(bg.themeName || '')}" /></div><div class="form-row main-color"><label>主色</label><input id="bgColor" type="color" value="${escAttr(bg.color || '#111827')}" /></div><div class="form-row secondary-color"><label>第二渐变色</label><input id="bgColor2" type="color" value="${escAttr(bg.color2 || '#312e81')}" /></div><div class="form-row"><label>背景模糊（0-30）</label><input id="bgBlur" type="range" min="0" max="30" value="${Number(bg.blur || 0)}" /></div><div class="form-row"><label>暗色遮罩</label><input id="bgOverlay" type="range" min="0" max="0.8" step="0.01" value="${Number(bg.overlay ?? 0.12)}" /></div><div class="form-row wide"><label>本地图片</label><div style="display:flex;gap:8px"><input id="bgImage" value="${escAttr(bg.image || '')}" placeholder="选择图片后自动填充" /><button class="secondary-button" id="chooseBg">选择图片</button></div></div><div class="form-row wide"><button class="secondary-button" id="resetBg">恢复默认背景</button></div></div>`;
+    return `<div class="settings-grid">
+      <div id="preview" class="background-preview wide"></div>
+      <div class="appearance-fields wide">
+        <div class="form-row">
+          <label for="username">用户名</label>
+          <input id="username" type="text" placeholder="用户" autocomplete="off" spellcheck="false" dir="auto" />
+        </div>
+        <div class="form-row"><label for="bgType">背景类型</label><select id="bgType"><option value="twilight" ${bg.type === 'twilight' ? 'selected' : ''}>暮色山湖</option><option value="gradient" ${bg.type === 'gradient' ? 'selected' : ''}>渐变</option><option value="color" ${bg.type === 'color' ? 'selected' : ''}>纯色</option><option value="image" ${bg.type === 'image' ? 'selected' : ''}>本地图片</option></select></div>
+        <div class="form-row"><label for="themeName">主题名称</label><input id="themeName" value="${escAttr(bg.themeName || '')}" /></div>
+      </div>
+      <div class="form-row main-color"><label>主色</label><input id="bgColor" type="color" value="${escAttr(bg.color || '#111827')}" /></div><div class="form-row secondary-color"><label>第二渐变色</label><input id="bgColor2" type="color" value="${escAttr(bg.color2 || '#312e81')}" /></div><div class="form-row"><label>背景模糊（0-30）</label><input id="bgBlur" type="range" min="0" max="30" value="${Number(bg.blur || 0)}" /></div><div class="form-row"><label>暗色遮罩</label><input id="bgOverlay" type="range" min="0" max="0.8" step="0.01" value="${Number(bg.overlay ?? 0.12)}" /></div><div class="form-row wide"><label>本地图片</label><div style="display:flex;gap:8px"><input id="bgImage" value="${escAttr(bg.image || '')}" placeholder="选择图片后自动填充" /><button class="secondary-button" id="chooseBg">选择图片</button></div></div><div class="form-row wide"><button class="secondary-button" id="resetBg">恢复默认背景</button></div></div>`;
   }
   function dockSettings() {
     const d = config.dock;
@@ -979,6 +996,11 @@
       };
     }
     if (tab === 'appearance') {
+      $('username').value = config.settings.username || '';
+      on('username', 'input', (e) => {
+        config.settings.username = e.target.value.trim();
+        renderUsername();
+      });
       const updatePreview = () => {
         applyBackground();
         $('bgType').dataset.type = config.background.type;
@@ -1106,6 +1128,7 @@
   }
 
   function renderAll() {
+    renderUsername();
     ensureWidgets();
     applyBackground();
     renderWidgets();

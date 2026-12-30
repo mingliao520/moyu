@@ -17,7 +17,7 @@ const defaultConfig = {
   todos: [],
   note: '',
   recent: [],
-  settings: { theme: 'dark', confirmDelete: true }
+  settings: { theme: 'dark', confirmDelete: true, username: '' }
 };
 
 function dataFile() { return path.join(app.getPath('userData'), 'desktop-config.json'); }
@@ -34,6 +34,8 @@ function mergeConfig(input) {
       if (value && typeof value === 'object' && !Array.isArray(value)) result[key] = { ...fallback, ...value };
     } else if (typeof value === typeof fallback) result[key] = value;
   }
+  const name = result.settings.username;
+  result.settings.username = typeof name === 'string' ? name.replace(/[\r\n]+/g, ' ').trim() : '';
   if (!Array.isArray(result.dock.pinned)) result.dock.pinned = [];
   if (!['left', 'right', 'bottom'].includes(result.dock.position)) result.dock.position = 'bottom';
   if (!Number.isFinite(Number(result.dock.height))) result.dock.height = defaultConfig.dock.height;
