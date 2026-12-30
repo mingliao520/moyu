@@ -1,4 +1,4 @@
-// Coordinates are local to the work area, which spans the full window height.
+// Coordinates are local to the work area, which spans the full window.
 const desktopLayout = (() => {
   const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
   function intersects(a, b, gap = 0) {
@@ -270,12 +270,13 @@ const desktopLayout = (() => {
   function itemLayout(items, settings, width, height, widgets) {
     const { size, w, h } = iconDimensions(settings);
     const slots = [];
-    // Share the leftover pixels between rows so the bottom grid row can
-    // sit flush with the lower edge, even at fractional display scales.
+    // Distribute rounding remainders between cells, keeping all four edges usable.
+    const columnCount = Math.floor((width + 12) / (w + 12));
     const rowCount = Math.floor((height + 10) / (h + 10));
     for (let row = 0; row < rowCount; row++) {
       const y = rowCount === 1 ? 0 : Math.round((row * (height - h)) / (rowCount - 1));
-      for (let x = width - w; x >= 0; x -= w + 12) {
+      for (let col = columnCount - 1; col >= 0; col--) {
+        const x = columnCount === 1 ? width - w : Math.round((col * (width - w)) / (columnCount - 1));
         const slot = { x, y, w, h };
         if (!widgets.some((b) => intersects(slot, b, 8))) slots.push(slot);
       }
@@ -331,8 +332,49 @@ const desktopLayout = (() => {
     }
     // Preserve the tab order used by keyboard navigation.
     for (const page of pages) page.sort((a, b) => order.get(a.item) - order.get(b.item));
-    return { size, pages };
+    return { size, pages, slots };
   }
-  return { clamp, intersects, widgetLayout, itemLayout, moveWidget, resizeWidget, minimum, iconDimensions };
+  function desktopItemsLayout(items, settings, width, height, widgets, restoreVisible) {
+    const layout = itemLayout(items, settings, width, height, widgets);
+    if (!layout || (!restoreVisible && layout.pages.length === 1)) return layout;
+    // Prefer a vacant cell near the right center. On full pages let automatic
+    // icons give way before moving a shortcut that the user positioned.
+    const occupied = layout.pages.flat();
+    const penalty = width * width + height * height;
+    let navigation,
+      best = Infinity;
+    for (const slot of layout.slots) {
+      let cost = (width - slot.x - slot.w) ** 2 + (height / 2 - slot.y - slot.h / 2) ** 2;
+      if (cost >= best) continue;
+      let priority = 0;
+      for (const box of occupied) {
+        if (!intersects(slot, box, 6)) continue;
+        priority = 1;
+        if (Number.isFinite(box.item.x) && Number.isFinite(box.item.y)) {
+          priority = 2;
+          break;
+        }
+      }
+      cost += penalty * priority;
+      if (cost < best) {
+        best = cost;
+        navigation = slot;
+      }
+    }
+    if (best < penalty) return { ...layout, navigation };
+    const adjusted = itemLayout(items, settings, width, height, [...widgets, navigation]);
+    return adjusted && { ...adjusted, navigation };
+  }
+  return {
+    clamp,
+    intersects,
+    widgetLayout,
+    itemLayout,
+    desktopItemsLayout,
+    moveWidget,
+    resizeWidget,
+    minimum,
+    iconDimensions,
+  };
 })();
 if (typeof module !== 'undefined') module.exports = desktopLayout;

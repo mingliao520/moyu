@@ -9,6 +9,7 @@ function createExplorer({
   menuFor,
   addPaths,
   changed,
+  onRestoreChange,
   notify,
   escapeHtml: esc,
 }) {
@@ -62,9 +63,14 @@ function createExplorer({
     icons = false;
   const folderById = (id) => getConfig().folders.find((folder) => folder.id === id);
   const visible = () => !pane.classList.contains('hidden');
+  function showRestore(show) {
+    if (restore.classList.contains('hidden') === !show) return;
+    restore.classList.toggle('hidden', !show);
+    onRestoreChange();
+  }
   function close() {
     pane.classList.add('hidden');
-    restore.classList.add('hidden');
+    showRestore(false);
     current = selected = null;
     history = [];
     cursor = -1;
@@ -72,7 +78,7 @@ function createExplorer({
   }
   function minimize() {
     pane.classList.add('hidden');
-    restore.classList.remove('hidden');
+    showRestore(true);
     restore.title = '还原 · ' + get('explorerTitle').textContent;
   }
   function navigate(id, record = true) {
@@ -86,7 +92,7 @@ function createExplorer({
     filter.value = '';
     files.scrollTop = 0;
     pane.classList.remove('hidden');
-    restore.classList.add('hidden');
+    showRestore(false);
     render();
     files.focus();
   }
@@ -301,7 +307,7 @@ function createExplorer({
   window.addEventListener('resize', fit);
   restore.onclick = () => {
     pane.classList.remove('hidden');
-    restore.classList.add('hidden');
+    showRestore(false);
     fit();
     render();
     files.focus();

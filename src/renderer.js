@@ -28,7 +28,7 @@
     toast.classList.add('show');
     toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
   };
-  const { clamp, widgetLayout, itemLayout, moveWidget, resizeWidget } = desktopLayout;
+  const { clamp, widgetLayout, desktopItemsLayout, moveWidget, resizeWidget } = desktopLayout;
   const titles = {
     clock: '时间',
     date: '日期',
@@ -199,7 +199,9 @@
     );
     const width = desktop.clientWidth,
       height = desktop.clientHeight;
-    let layout = itemLayout(items, config.desktop, width, height, boxes);
+    const restoreVisible = !$('restoreExplorer').classList.contains('hidden');
+    const arrange = () => desktopItemsLayout(items, config.desktop, width, height, boxes, restoreVisible);
+    let layout = arrange();
     if (!layout) {
       // Dispersed custom placements can consume every cell on smaller screens.
       boxes = widgetLayout(
@@ -209,10 +211,12 @@
         config.desktop.mode
       );
       for (const box of boxes) setRect(widgets.querySelector('[data-type="' + box.type + '"]'), box);
-      layout = itemLayout(items, config.desktop, width, height, boxes);
+      layout = arrange();
       if (!layout) return;
     }
-    const { pages, size } = layout;
+    const { pages, size, navigation } = layout;
+    $('desktopNavigation').classList.toggle('hidden', !navigation);
+    if (navigation) setRect($('desktopNavigation'), navigation);
     pageIndex = clamp(pageIndex, 0, pages.length - 1);
     desktopItems.replaceChildren();
     desktopItems.style.setProperty('--icon-size', size + 'px');
@@ -472,6 +476,7 @@
     menuFor: showItemMenu,
     addPaths,
     changed: itemsChanged,
+    onRestoreChange: layoutDesktop,
     notify,
     escapeHtml,
   });
@@ -1442,8 +1447,8 @@
     selectedId = null;
     desktopItems.querySelector('.selected')?.classList.remove('selected');
   });
-  // Accept files in the outer margins too, including both window edges.
-  const desktopDrop = (target) => target === appRoot || desktop.contains(target);
+  const desktopDrop = (target) =>
+    target === appRoot || desktop.contains(target) || target.closest('.desktop-edge');
   appRoot.addEventListener('dragover', (e) => {
     if (desktopDrop(e.target)) e.preventDefault();
   });

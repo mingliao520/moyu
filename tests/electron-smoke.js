@@ -44,6 +44,27 @@ app.on('web-contents-created', (_event, contents) => {
       })()`);
       assert.ok(result[0] >= 28 && result[0] <= 31);
       assert.deepEqual(result.slice(1), [true, true, '原有内容']);
+      const edges = await contents.executeJavaScript(`(() => {
+        const find=s=>document.querySelector(s);
+        const bounds=find('#desktop').getBoundingClientRect();
+        const result=[bounds.left,bounds.right===innerWidth,find('.clock').getBoundingClientRect().left];
+        // Move the clock and other panels out of the way of the leftmost cell.
+        find('#settingsButton').click();
+        find('[data-tab="widgets"]').click();
+        const toggles=Array.from(document.querySelectorAll('[data-widget]:checked'));
+        for(const toggle of toggles)toggle.click();
+        for (const x of [1,innerWidth-1]) {
+          const dataTransfer=new DataTransfer();
+          dataTransfer.setData('text/moyu-item','virtual');
+          find('#desktopItems').dispatchEvent(new DragEvent('drop',{clientX:x,clientY:180,dataTransfer,bubbles:true,cancelable:true}));
+          const icon=find('.desktop-item').getBoundingClientRect();
+          result.push(x===1?icon.left===0:icon.right===innerWidth);
+        }
+        for(const toggle of toggles)toggle.click();
+        find('#modalClose').click();
+        return result;
+      })()`);
+      assert.deepEqual(edges, [0, true, 0, true, true]);
       const shortcuts = await contents.executeJavaScript(`(() => {
         const find=selector=>document.querySelector(selector);
         const pins=()=>Array.from(document.querySelectorAll('.favorites [data-pin]'),button=>button.dataset.pin);

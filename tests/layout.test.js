@@ -1,6 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { widgetLayout, itemLayout, intersects, moveWidget, resizeWidget, minimum } = require('../src/layout');
+const {
+  widgetLayout,
+  itemLayout,
+  desktopItemsLayout,
+  intersects,
+  moveWidget,
+  resizeWidget,
+  minimum,
+} = require('../src/layout');
 
 const widgets = [
   'clock',
@@ -212,5 +220,60 @@ test('both edges accept shortcuts in grid and free layouts at different scales',
           assert.equal(bottom.y + bottom.h, height);
           assertVisible([...pages[0], ...boxes], width, height);
         }
+  }
+});
+
+test('grid and free placements reach all four corners even with fractional column spacing', () => {
+  for (const [width, height] of [
+    [760, 520],
+    [1366, 768],
+    [1537, 865],
+    [1919, 1079],
+  ]) {
+    for (const layout of ['grid', 'free'])
+      for (const iconSize of [50, 74, 110])
+        for (const showLabels of [true, false]) {
+          const settings = { layout, iconSize, showLabels };
+          const items = [
+            { x: 0, y: 0 },
+            { x: width, y: 0 },
+            { x: 0, y: height },
+            { x: width, y: height },
+          ];
+          const { navigation, pages } = desktopItemsLayout(items, settings, width, height, [], false);
+          assert.equal(navigation, undefined);
+          const [tl, tr, bl, br] = pages[0];
+          assert.deepEqual(
+            [tl.x, tl.y, tr.x + tr.w, tr.y, bl.x, bl.y + bl.h, br.x + br.w, br.y + br.h],
+            [0, 0, width, 0, 0, height, width, height]
+          );
+          assertVisible(pages[0], width, height);
+        }
+  }
+});
+
+test('navigation occupies only a free cell or displaces an automatic icon on crowded desktops', () => {
+  const width = 865,
+    height = 577;
+  const widgets = [{ type: 'note', x: 0, y: 0, w: 251, h: 204 }];
+  for (const layout of ['free', 'grid']) {
+    const settings = { layout, iconSize: 74, showLabels: true };
+    const { slots } = itemLayout([], settings, width, height, widgets);
+    const target = slots.find((s) => s.x + s.w === width && Math.abs(s.y + s.h / 2 - height / 2) <= 1);
+    const placed = { id: 'manual', x: target.x, y: target.y, placedAt: 1 };
+    for (const count of [1, slots.length, slots.length + 20]) {
+      const items = [placed, ...Array.from({ length: count - 1 }, (_, id) => ({ id }))];
+      for (const restore of [false, true]) {
+        const { pages, navigation } = desktopItemsLayout(items, settings, width, height, widgets, restore);
+        assert.equal(!!navigation, restore || count > slots.length);
+        assert.deepEqual([pages[0][0].x, pages[0][0].y], [target.x, target.y]);
+        assert.deepEqual(
+          pages.flat().map((b) => b.item),
+          items
+        );
+        for (const page of pages)
+          assertVisible([...widgets, ...page, ...(navigation ? [navigation] : [])], width, height);
+      }
+    }
   }
 });
