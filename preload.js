@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('moyu', {
   loadConfig: () => ipcRenderer.invoke('config:load'),
   saveConfig: (config) => ipcRenderer.invoke('config:save', config),
@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('moyu', {
   chooseFiles: (options) => ipcRenderer.invoke('dialog:files', options),
   chooseFolder: () => ipcRenderer.invoke('dialog:folder'),
   chooseImage: () => ipcRenderer.invoke('dialog:image'),
+  filePath: (file) => webUtils.getPathForFile(file),
+  fileIcon: (target) => ipcRenderer.invoke('item:icon', target),
   openItem: (item) => ipcRenderer.invoke('item:open', item),
   revealItem: (target) => ipcRenderer.invoke('item:reveal', target),
   pathExists: (target) => ipcRenderer.invoke('path:exists', target),
