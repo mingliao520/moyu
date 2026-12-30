@@ -10,7 +10,8 @@
     "start": "electron .",
     "build": "node scripts/build.js",
     "dist": "npm run build && electron-builder --win nsis portable --x64",
-    "dist:dir": "npm run build && electron-builder --win dir --x64"
+    "dist:dir": "npm run build && electron-builder --win dir --x64",
+    "dist:zip": "npm run build && electron-builder --win zip --x64"
   },
   "devDependencies": {
     "electron": "^34.3.3",
