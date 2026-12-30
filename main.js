@@ -17,7 +17,7 @@ const defaultConfig = {
   folders: [],
   pinnedIds: [],
   desktop: { mode: 'desktop', layout: 'grid', iconSize: 74, showLabels: true, locked: false, page: 0, pages: 1 },
-  background: { type: 'twilight', color: '#111827', color2: '#312e81', image: '', fit: 'cover', blur: 0, opacity: 1, overlay: 0.12, themeName: '暮色山湖' },
+  background: { type: 'twilight', color: '#111827', color2: '#312e81', image: '', gif: '', video: '', fit: 'cover', blur: 0, opacity: 1, overlay: 0.12, themeName: '暮色山湖' },
   widgets: ['clock', 'todo', 'note', 'calendar', 'recent', 'system', 'date', 'profile', 'search', 'add', ...launcherTypes, 'settings', 'favorites', 'video'].map(type => ({
     id: type, type, visible: !['date', 'system', 'favorites', 'video'].includes(type), opacity: .86
   })),
@@ -187,10 +187,6 @@ handleDesktop('storage:prepare', async (_event, source) => {
   if (storage.error) return { error: storage.error };
   try { return await preparePath(source, storage.directory); }
   catch (error) { return { error: storageError(error) }; }
-});
-handleDesktop('dialog:image', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'], filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'] }] });
-  return result.canceled ? null : result.filePaths[0];
 });
 handleDesktop('item:icon', async (_event, target) => {
   if (typeof target !== 'string' || !path.isAbsolute(target) || target.startsWith('\\\\')) return '';

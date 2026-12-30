@@ -190,8 +190,8 @@
 #bgType { padding-left: 50px; }
 .background-options { display: flex; gap: 16px; }
 .appearance-group:has([data-type="twilight"]) .background-options,
-.appearance-group:not(:has([data-type="image"])) .image-path,
-.appearance-group:has([data-type="image"]) .color-option,
+.appearance-group:not(:has([data-media])) .image-path,
+.appearance-group:has([data-media]) .color-option,
 .appearance-group:has([data-type="color"]) .secondary-color { display: none; }
 .color-option, .image-path { flex: 1; display: flex; flex-direction: row; align-items: center; gap: 10px; }
 .color-option input { flex: 1; height: 32px; cursor: pointer; }
@@ -200,6 +200,10 @@
 .modal [type="color"]::-webkit-color-swatch { border-radius: 5px; border: 0; }
 .modal [type="color"]:focus-visible { outline: 2px solid #dbdaff; }
 .image-path label { white-space: nowrap; }
+.image-path #bgFit { flex: 0 0 96px; }
+.image-path #bgImage { flex: 1; min-width: 0; text-overflow: ellipsis; }
+.image-path.drag-over #bgImage { border-color: #c6c1ff; background: #8274e74d; }
+.image-path #chooseBg { min-width: 94px; }
 .image-path button { height: 39px; }
 @media (max-height: 718px) {
   .modal:has(#settingsContent) { height: 566px; }

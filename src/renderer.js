@@ -13,6 +13,7 @@
   let selectedId = null;
   let toastTimer;
   let saveTimer;
+  let pendingWallpaper;
 
   const uid = (prefix = 'item') =>
     `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -65,6 +66,8 @@
 
   function saveNow() {
     clearTimeout(saveTimer);
+    // Saving immediately after picking a large video must include the decoded selection.
+    if (pendingWallpaper) return pendingWallpaper.then(saveNow);
     const snapshot = clone(config);
     saveQueue = saveQueue.then(async () => {
       try {
@@ -162,18 +165,7 @@
     }
     config.version = 3;
   }
-  function applyBackground() {
-    const bg = config.background;
-    appRoot.style.setProperty('--bg-blur', Number(bg.blur || 0) + 'px');
-    appRoot.style.setProperty('--bg-overlay', Number(bg.overlay ?? 0.12));
-    if (bg.type === 'color') appRoot.style.background = bg.color;
-    else if (bg.type === 'image' && bg.image) {
-      const path = String(bg.image).replace(/\\/g, '/').replace(/"/g, '%22').replace(/#/g, '%23');
-      appRoot.style.background = `url("file://${path}") center / ${bg.fit || 'cover'} no-repeat`;
-    } else if (bg.type === 'gradient')
-      appRoot.style.background = `linear-gradient(135deg,${bg.color},${bg.color2})`;
-    else appRoot.style.background = 'url("twilight.svg") center 68% / cover no-repeat #121930';
-  }
+  const wallpaper = createWallpaper($('wallpaper'), notify);
 
   function setRect(el, { x, y, w, h }) {
     Object.assign(el.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
@@ -1672,8 +1664,15 @@
         </div>
         <div class="form-row"><label for="bgType">桌面背景</label>
           <div class="background-select">
-            <div id="preview" aria-hidden="true"></div>
-            <select id="bgType"><option value="twilight" ${bg.type === 'twilight' ? 'selected' : ''}>暮色山湖</option><option value="gradient" ${bg.type === 'gradient' ? 'selected' : ''}>渐变</option><option value="color" ${bg.type === 'color' ? 'selected' : ''}>纯色</option><option value="image" ${bg.type === 'image' ? 'selected' : ''}>本地图片</option></select>
+            <canvas id="preview" width="68" height="44" aria-hidden="true"></canvas>
+            <select id="bgType">
+              <option value="twilight">暮色山湖</option>
+              <option value="gradient">渐变</option>
+              <option value="color">纯色</option>
+              <option value="image">本地图片</option>
+              <option value="gif">GIF 动图</option>
+              <option value="video">本地视频</option>
+            </select>
           </div>
         </div>
         <div class="form-row"><label for="themeName">主题名称</label><input id="themeName" value="${escAttr(bg.themeName || '')}" /></div>
@@ -1681,7 +1680,15 @@
       <div class="background-options">
         <div class="color-option main-color"><label for="bgColor">主色</label><input id="bgColor" type="color" value="${escAttr(bg.color || '#111827')}" /></div>
         <div class="color-option secondary-color"><label for="bgColor2">第二渐变色</label><input id="bgColor2" type="color" value="${escAttr(bg.color2 || '#312e81')}" /></div>
-        <div class="form-row image-path"><label for="bgImage">本地图片</label><input id="bgImage" value="${escAttr(bg.image || '')}" placeholder="选择图片或输入路径" /><button class="secondary-button" id="chooseBg">选择图片</button></div>
+        <div id="wallpaperFiles" class="form-row image-path">
+          <label for="bgImage">壁纸文件</label>
+          <input id="bgImage" autocomplete="off" spellcheck="false" />
+          <button class="secondary-button" id="chooseBg">选择文件</button>
+          <select id="bgFit" aria-label="壁纸显示方式">
+            <option value="cover">铺满</option>
+            <option value="contain">适应</option>
+          </select>
+        </div>
       </div>
       <div class="adjustments">
         ${rangeControl('bgBlur', '背景模糊', 0, 30, Number(bg.blur || 0))}
@@ -1780,50 +1787,112 @@
         config.settings.username = e.target.value.trim();
         renderUsername();
       });
-      const updatePreview = () => {
-        applyBackground();
-        $('bgType').dataset.type = config.background.type;
+      const bg = config.background;
+      const typeSelect = $('bgType');
+      const fileInput = $('bgImage');
+      const files = $('wallpaperFiles');
+      function display(type) {
+        const format = wallpaper.format(type);
+        typeSelect.value = type;
+        typeSelect.dataset.type = type;
+        typeSelect.toggleAttribute('data-media', Boolean(format));
+        fileInput.value = format ? bg[type] || '' : '';
+        fileInput.title = fileInput.value || '支持拖入壁纸文件';
+        if (format) {
+          fileInput.placeholder = format.hint;
+          $('chooseBg').textContent = '选择' + format.name;
+          $('chooseBg').title = format.hint;
+        }
+        wallpaper.preview();
+      }
+      function adjust() {
+        wallpaper.adjust(bg);
         refreshRange($('bgBlur'), 'px');
         refreshRange($('bgOverlay'), '%', 100);
-        $('preview').style.background = appRoot.style.background;
-      };
-      updatePreview();
-      on('bgImage', 'input', (e) => {
-        config.background.image = e.target.value;
-        if (e.target.value) config.background.type = $('bgType').value = 'image';
-        updatePreview();
-      });
-      on('bgType', 'change', (e) => {
-        config.background.type = e.target.value;
-        updatePreview();
-      });
-      on('themeName', 'input', (e) => (config.background.themeName = e.target.value));
-      on('bgColor', 'input', (e) => {
-        config.background.color = e.target.value;
-        updatePreview();
-      });
-      on('bgColor2', 'input', (e) => {
-        config.background.color2 = e.target.value;
-        updatePreview();
-      });
-      on('bgBlur', 'input', (e) => {
-        config.background.blur = e.target.value;
-        updatePreview();
-      });
-      on('bgOverlay', 'input', (e) => {
-        config.background.overlay = e.target.value;
-        updatePreview();
-      });
-      on('chooseBg', 'click', async () => {
-        const image = await window.moyu.chooseImage();
-        if (image) {
-          config.background.image = image;
-          config.background.type = 'image';
-          $('bgImage').value = image;
-          $('bgType').value = 'image';
-          updatePreview();
+      }
+      // Commit a file only after the image or the first video frame has loaded.
+      async function selectFile(file) {
+        const type = wallpaper.typeOf(file);
+        if (!type) {
+          wallpaper.cancel();
+          notify('请选择图片、GIF、MP4 或 WebM 等本地壁纸文件');
+          display(typeSelect.value);
+          return;
+        }
+        fileInput.value = file;
+        $('chooseBg').textContent = '加载中…';
+        const loading = Promise.resolve(wallpaper.show({ ...bg, type, [type]: file }));
+        pendingWallpaper = loading;
+        const ok = await loading;
+        if (pendingWallpaper !== loading) return;
+        pendingWallpaper = null;
+        if (ok === null || bg !== config.background) return;
+        if (ok) {
+          bg.type = type;
+          bg[type] = file;
           debounceSave();
         }
+        if (typeSelect.isConnected) display(ok ? type : typeSelect.value);
+      }
+      display(bg.type);
+      adjust();
+      $('bgFit').value = bg.fit === 'contain' ? 'contain' : 'cover';
+      on('bgType', 'change', () => {
+        const type = typeSelect.value;
+        wallpaper.cancel();
+        display(type);
+        if (wallpaper.format(type)) {
+          if (bg[type]) selectFile(bg[type]);
+          return;
+        }
+        bg.type = type;
+        wallpaper.show(bg);
+      });
+      on('chooseBg', 'click', async () => {
+        const [file] = await window.moyu.chooseFiles({ filters: wallpaper.filters(typeSelect.value) });
+        if (file && typeSelect.isConnected) selectFile(file);
+      });
+      on('bgImage', 'change', () => {
+        const path = fileInput.value.trim().replace(/^"(.+)"$/, '$1');
+        if (path) selectFile(path);
+        else display(typeSelect.value);
+      });
+      on('bgImage', 'keydown', (event) => {
+        if (event.key === 'Enter' && !event.isComposing) fileInput.blur();
+      });
+      files.ondragover = (event) => {
+        event.preventDefault();
+        files.classList.add('drag-over');
+      };
+      files.ondragleave = (event) => {
+        if (!files.contains(event.relatedTarget)) files.classList.remove('drag-over');
+      };
+      files.ondrop = (event) => {
+        event.preventDefault();
+        files.classList.remove('drag-over');
+        const [file] = event.dataTransfer.files;
+        if (file) selectFile(window.moyu.filePath(file));
+      };
+      on('bgFit', 'change', (e) => {
+        bg.fit = e.target.value;
+        adjust();
+      });
+      on('themeName', 'input', (e) => (bg.themeName = e.target.value));
+      on('bgColor', 'input', (e) => {
+        bg.color = e.target.value;
+        wallpaper.show(bg);
+      });
+      on('bgColor2', 'input', (e) => {
+        bg.color2 = e.target.value;
+        wallpaper.show(bg);
+      });
+      on('bgBlur', 'input', (e) => {
+        bg.blur = e.target.value;
+        adjust();
+      });
+      on('bgOverlay', 'input', (e) => {
+        bg.overlay = e.target.value;
+        adjust();
       });
       on('resetBg', 'click', () => {
         config.background = {
@@ -1831,13 +1900,15 @@
           color: '#111827',
           color2: '#312e81',
           image: '',
+          gif: '',
+          video: '',
           fit: 'cover',
           blur: 0,
           opacity: 1,
           overlay: 0.12,
           themeName: '暮色山湖',
         };
-        applyBackground();
+        wallpaper.show(config.background);
         debounceSave();
         openSettings();
       });
@@ -1916,7 +1987,7 @@
     searchQuery = '';
     pageIndex = 0;
     upgradeAppearance();
-    applyBackground();
+    wallpaper.restore(config.background);
     renderWidgets();
   }
   function clearSearch() {

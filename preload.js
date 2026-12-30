@@ -1,4 +1,6 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { canCollect, withinFolder } = require('./src/storage');
 contextBridge.exposeInMainWorld('moyu', {
   videoControl: (command, data) => ipcRenderer.invoke('video:control', command, data),
@@ -13,7 +15,10 @@ contextBridge.exposeInMainWorld('moyu', {
   canCollect: (source, directory) => canCollect(source) && !withinFolder(directory, source),
   preparePath: (source) => ipcRenderer.invoke('storage:prepare', source),
   chooseFolder: () => ipcRenderer.invoke('dialog:folder'),
-  chooseImage: () => ipcRenderer.invoke('dialog:image'),
+  wallpaperURL: (file) => {
+    if (typeof file !== 'string' || !path.isAbsolute(file) || /^[\\/]{2}/.test(file)) return '';
+    return pathToFileURL(file).href;
+  },
   filePath: (file) => webUtils.getPathForFile(file),
   fileIcon: (target) => ipcRenderer.invoke('item:icon', target),
   openItem: (item) => ipcRenderer.invoke('item:open', item),

@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; style-src 'self' 'unsafe-inline'; script-src 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; media-src file:; style-src 'self' 'unsafe-inline'; script-src 'self';">
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>摸鱼神器</title>
   <link rel="stylesheet" href="styles.css" />
@@ -12,6 +12,7 @@
 </head>
 <body>
   <main id="app" class="app">
+    <div id="wallpaper" aria-hidden="true"></div>
     <section id="desktop" class="desktop" tabindex="0" aria-label="桌面">
       <div id="desktopItems" class="desktop-items"></div>
       <div id="emptyState" class="empty-state hidden">
@@ -80,6 +81,7 @@
   <script src="popup.js"></script>
   <script src="video-links.js"></script>
   <script src="video-widget.js"></script>
+  <script src="wallpaper.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

@@ -17,7 +17,8 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 ::placeholder { color: #aab5cd; opacity: .8; }
 .glyph { display: block; width: 1em; height: 1em; flex: none; }
 .app { position: relative; isolation: isolate; }
-.app::before { content: ""; position: absolute; inset: calc(-1.5 * var(--bg-blur, 0px)); z-index: -2; background: inherit; filter: blur(var(--bg-blur, 0px)); }
+#wallpaper { position: absolute; inset: calc(-1.5 * var(--bg-blur, 0px)); z-index: -2; pointer-events: none; background: #121930; filter: blur(var(--bg-blur, 0px)); }
+#wallpaper > :is(img, video) { display: block; width: 100%; height: 100%; object-fit: var(--wallpaper-fit, cover); object-position: center; }
 .app::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(#08102844,transparent 20%), rgba(0,0,0,var(--bg-overlay, .12)); pointer-events: none; }
 .widget button:hover { background-color: #ffffff22; }
 .todo-form:focus-within { border-color: #aaaaff; background: #212845b8; }
