@@ -113,6 +113,7 @@
   function showItemMenu(x, y, item) {
     showMenu(x, y, [
       { label: '打开', run: () => openItem(item) },
+      { label: (config.dock.pinned || []).includes(item.id) ? '取消固定到菜单栏' : '固定到菜单栏', run: () => { config.dock.pinned = config.dock.pinned || []; if (config.dock.pinned.includes(item.id)) config.dock.pinned = config.dock.pinned.filter((id) => id !== item.id); else config.dock.pinned.push(item.id); renderDock(); notify(config.dock.pinned.includes(item.id) ? '已固定到菜单栏' : '已取消固定'); } },
       { label: '编辑项目', run: () => openEditItem(item) },
       { label: '移动到文件夹', run: () => moveItem(item) },
       { label: '创建副本', run: () => { const copy = clone(item); copy.id = uid(); copy.name = `${item.name} 副本`; copy.x = (item.x || 20) + 24; copy.y = (item.y || 20) + 24; config.items.push(copy); renderDesktop(); notify('已创建副本'); } },
@@ -209,7 +210,13 @@
     dock.style.height = `${config.dock.height || 68}px`; dock.style.opacity = config.dock.opacity ?? .86; dock.style.borderRadius = `${config.dock.radius || 20}px`; dock.style.background = `${config.dock.color || '#111827'}${Math.round((config.dock.opacity ?? .86) * 255).toString(16).padStart(2, '0')}`;
     const pinned = (config.dock.pinned || []).map(itemById).filter(Boolean);
     dock.innerHTML = `${pinned.map((item) => `<button class="dock-item" data-id="${escAttr(item.id)}" title="${escAttr(item.name)}">${iconFor(item)}</button>`).join('')}<span class="dock-divider"></span><button class="dock-item" data-action="add" title="添加项目">＋</button><button class="dock-item" data-action="settings" title="设置">⚙</button><button class="dock-item" data-action="trash" title="回收站">⌑</button>`;
-    dock.querySelectorAll('.dock-item').forEach((button) => button.addEventListener('click', () => button.dataset.id ? openItem(itemById(button.dataset.id)) : button.dataset.action === 'add' ? openAddItem() : button.dataset.action === 'settings' ? openSettings() : notify('回收站功能将在后续版本接入 Windows 回收站')));
+    dock.querySelectorAll('.dock-item').forEach((button) => {
+      button.draggable = Boolean(button.dataset.id);
+      button.addEventListener('click', () => button.dataset.id ? openItem(itemById(button.dataset.id)) : button.dataset.action === 'add' ? openAddItem() : button.dataset.action === 'settings' ? openSettings() : notify('回收站功能将在后续版本接入 Windows 回收站'));
+      button.addEventListener('dragstart', (event) => { event.dataTransfer.setData('text/moyu-dock', button.dataset.id); });
+      button.addEventListener('dragover', (event) => event.preventDefault());
+      button.addEventListener('drop', (event) => { event.preventDefault(); const from = event.dataTransfer.getData('text/moyu-dock'); if (!from || !button.dataset.id || from === button.dataset.id) return; const pinned = config.dock.pinned || []; const fromIndex = pinned.indexOf(from); const toIndex = pinned.indexOf(button.dataset.id); if (fromIndex < 0 || toIndex < 0) return; pinned.splice(fromIndex, 1); pinned.splice(toIndex, 0, from); renderDock(); debounceSave(); });
+    });
     dock.oncontextmenu = (event) => { event.preventDefault(); showDockMenu(event.clientX, event.clientY); };
   }
   function showDockMenu(x, y) { showMenu(x, y, [{ label: '添加项目', run: openAddItem }, { label: '新建文件夹', run: openNewFolder }, { label: '打开设置', run: openSettings }, { label: config.desktop.mode === 'desktop' ? '切换工作台模式' : '切换桌面模式', run: () => { config.desktop.mode = config.desktop.mode === 'desktop' ? 'workbench' : 'desktop'; debounceSave(); } }, { label: config.desktop.locked ? '解锁布局' : '锁定布局', run: () => { config.desktop.locked = !config.desktop.locked; renderDesktop(); } }, { label: '重载桌面', run: () => window.moyu.reload() }, { label: '退出软件', danger: true, run: () => window.moyu.quit() }]); }
