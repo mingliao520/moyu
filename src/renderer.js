@@ -1928,18 +1928,18 @@
     e.preventDefault();
     showDesktopMenu(e.clientX, e.clientY);
   });
-  desktop.addEventListener('click', (event) => {
-    if (event.target.closest('.desktop-item')) return;
+  // The wallpaper outside the inset grid also accepts clicks and drops.
+  const isDesktopTarget = (target) => target === appRoot || desktop.contains(target);
+  appRoot.addEventListener('click', (event) => {
+    if (!isDesktopTarget(event.target) || event.target.closest('.desktop-item,.desktop-edge')) return;
     selectedId = null;
     desktopItems.querySelector('.selected')?.classList.remove('selected');
   });
-  const desktopDrop = (target) =>
-    target === appRoot || desktop.contains(target) || target.closest('.desktop-edge');
   appRoot.addEventListener('dragover', (e) => {
-    if (desktopDrop(e.target)) e.preventDefault();
+    if (isDesktopTarget(e.target)) e.preventDefault();
   });
   appRoot.addEventListener('drop', async (e) => {
-    if (!desktopDrop(e.target)) return;
+    if (!isDesktopTarget(e.target)) return;
     e.preventDefault();
     const rect = desktopItems.getBoundingClientRect();
     const id = e.dataTransfer.getData('text/moyu-item');

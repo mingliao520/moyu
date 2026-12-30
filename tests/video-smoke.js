@@ -86,6 +86,7 @@ async function run(win) {
     return [x,y,width,height];
   })`);
   const originalDesktop = await desktopRects();
+  assert.ok(originalDesktop.every(([x, y, w, h]) => x >= 8 && y >= 8 && x + w <= 1366 - 8 && y + h <= 768 - 8));
   await add();
   assert.equal(view(), undefined);
   const dragVideo = async (x, y) => {
@@ -106,8 +107,15 @@ async function run(win) {
     wc.sendInputEvent({ type: 'mouseUp', button: 'left', x: x + 40, y: y + 18, clickCount: 1 });
     await sleep();
   };
+  await dragVideo(0, 0);
+  assert.deepEqual(
+    await run(
+      "const videoRect=document.querySelector('.video').getBoundingClientRect();[videoRect.left,videoRect.top]"
+    ),
+    [8, 8]
+  );
   await dragVideo(64, 70);
-  assert.equal(await run("document.querySelector('.video').offsetLeft"), 64);
+  assert.equal(await run("document.querySelector('.video').getBoundingClientRect().left"), 64);
   assert.equal(await run("!!document.elementFromPoint(100,130).closest('.video')"), true);
   assert.deepEqual(await desktopRects(), originalDesktop);
   await click('.video-link button');
@@ -120,6 +128,7 @@ async function run(win) {
     'undefined',
     'undefined',
   ]);
+  assert.equal(await inPage('getComputedStyle(document.documentElement).scrollbarWidth'), 'auto');
   await measure('portrait', 9 / 16);
   await inPage('resize(640,360)');
   await measure('landscape', 16 / 9);
@@ -187,6 +196,40 @@ async function run(win) {
   await click('[data-site="1"]');
   await until('second platform', () => view()?.getVisible());
   assert.ok(view().webContents.getURL().startsWith('https://www.bilibili.com/'));
+  const verifyScroll = async () => {
+    const css = await inPage(`[document.documentElement,document.querySelector('main')].map(el=>{
+      const style=getComputedStyle(el);
+      return [style.scrollbarWidth,style.scrollbarGutter,el.clientWidth===el.offsetWidth,el.scrollHeight>el.clientHeight];
+    })`);
+    assert.deepEqual(css, [
+      ['none', 'auto', true, true],
+      ['none', 'auto', true, true],
+    ]);
+    assert.equal(await inPage('document.documentElement.clientWidth===innerWidth'), true);
+  };
+  await until('Bilibili fitted player', fitted);
+  await verifyScroll();
+  await click('[data-video="page"]');
+  await until('Bilibili page mode', async () => !(await fitted()));
+  await verifyScroll();
+  view().webContents.sendInputEvent({
+    type: 'mouseWheel',
+    x: 180,
+    y: 60,
+    deltaX: 0,
+    deltaY: -100,
+    canScroll: true,
+  });
+  await until('page wheel scroll', () => inPage('window.scrollY>0'));
+  await inPage("location.href='https://www.bilibili.com/video/BV11111/';true");
+  await until(
+    'Bilibili video navigation',
+    () => view()?.getVisible() && view().webContents.getURL().includes('/video/')
+  );
+  await verifyScroll();
+  await click('[data-video="auto"]');
+  await until('Bilibili video refit', fitted);
+  await verifyScroll();
   await inPage("location.href='https://unrelated.invalid/';true");
   await sleep(200);
   assert.ok(view().webContents.getURL().startsWith('https://www.bilibili.com/'));
@@ -208,7 +251,9 @@ async function run(win) {
   const data = JSON.parse(fs.readFileSync(path.join(dir, 'desktop-config.json')));
   assert.ok(data.widgets.some((w) => w.type === 'video' && w.visible && w.autoFit === true && w.size));
   assert.ok(!JSON.stringify(data).includes('douyin.com'));
-  console.log('PASS video floating drag, maximize and restore, lifecycle, controls, native bounds and sandbox');
+  console.log(
+    'PASS Bilibili scrollbar hiding and wheel scrolling, video floating drag, maximize and restore, lifecycle, controls, native bounds and sandbox'
+  );
 }
 
 app.once('browser-window-created', (_e, win) => {
@@ -219,7 +264,13 @@ app.once('browser-window-created', (_e, win) => {
       failed = true;
       return new Response('Unavailable', { status: 503 });
     }
-    return new Response(fixture, { headers: { 'Content-Type': 'text/html; charset=UTF-8' } });
+    const scrollbars = `<style>
+      html,main { overflow-y:scroll; scrollbar-width:auto!important; scrollbar-gutter:stable!important }
+      ::-webkit-scrollbar { display:block!important; width:22px!important }
+      body { min-height:300vh } main {width:160px;height:55px}
+    </style><main><div style="height:500px">评论区</div></main>`;
+    const page = request.url.startsWith('https://www.bilibili.com/') ? fixture + scrollbars : fixture;
+    return new Response(page, { headers: { 'Content-Type': 'text/html; charset=UTF-8' } });
   });
   win.webContents.once('did-finish-load', () => {
     run(win)

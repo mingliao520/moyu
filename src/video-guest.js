@@ -1,5 +1,15 @@
 // Sandboxed preload, isolated from the page. There is no bridge to desktop APIs.
-const { ipcRenderer } = require('electron');
+const { ipcRenderer, webFrame } = require('electron');
+
+// The native video view has its own document. Apply this before the first paint
+// on every Bilibili navigation, retaining wheel, keyboard and touch scrolling.
+if (/(^|\.)bilibili\.com$/i.test(location.hostname)) {
+  webFrame.insertCSS(
+    `* { scrollbar-width: none !important; scrollbar-gutter: auto !important; }
+     *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }`,
+    { cssOrigin: 'user' }
+  );
+}
 
 let fit = false,
   suspended = false,

@@ -109,8 +109,8 @@ test('drag snaps to a screen edge, a peer, or the nearest free space without mut
   const b = { type: 'todo', x: 440, y: 100, w: 200, h: 170 };
   const move = (x, y) => moveWidget([a, b], 'note', x, y, 1100, 600);
   assert.deepEqual(move(894, 422)[0], { ...a, x: 900, y: 430 });
-  assert.deepEqual(move(653, 106)[0], { ...a, x: 648, y: 100 });
-  assert.deepEqual(move(311, 120)[0], { ...a, x: 232, y: 120 });
+  assert.deepEqual(move(653, 106)[0], { ...a, x: 646, y: 100 });
+  assert.deepEqual(move(311, 120)[0], { ...a, x: 234, y: 120 });
   assert.deepEqual(move(440, 100), [
     { ...b, type: 'note' },
     { ...a, type: 'todo' },
@@ -173,15 +173,15 @@ test('a collapsed or hidden date retains its custom size after restore, includin
 test('top-row drops win over automatic and older positions, without changing the source or page order', () => {
   for (const layout of ['free', 'grid']) {
     const items = Array.from({ length: 12 }, (_, id) => ({ id }));
-    Object.assign(items[0], { x: 216, y: 0, placedAt: 1000 });
-    Object.assign(items[5], { x: 216, y: 0, placedAt: 1001 });
+    Object.assign(items[0], { x: 224, y: 0, placedAt: 1000 });
+    Object.assign(items[5], { x: 224, y: 0, placedAt: 1001 });
     Object.assign(items[11], { x: 0, y: 0, placedAt: 1002 });
     const before = JSON.stringify(items);
     const result = itemLayout(items, { layout, showLabels: true, iconSize: 74 }, 312, 210, []);
     assert.equal(result.pages.length, 2);
     for (const page of result.pages) {
       assertVisible(page, 312, 210);
-      assert.deepEqual([page.at(-1).x, page.at(-1).y], [page === result.pages[0] ? 216 : 0, 0]);
+      assert.deepEqual([page.at(-1).x, page.at(-1).y], [page === result.pages[0] ? 224 : 0, 0]);
     }
     assert.deepEqual(
       result.pages.flat().map((p) => p.item.id),
@@ -329,4 +329,39 @@ test('a compact profile can shrink to 44 pixels and grow again', () => {
   const compact = resizeWidget(initial, 'profile', 0, 0, 1200, 800);
   assert.deepEqual([compact[0].w, compact[0].h], [44, 44]);
   assert.equal(resizeWidget(compact, 'profile', 144, 50, 1200, 800)[0].w, 144);
+});
+
+test('compact columns make use of space directly beside widgets in desktop and workbench modes', () => {
+  for (const mode of ['desktop', 'workbench']) {
+    for (const [width, height] of [
+      [744, 504],
+      [1350, 752],
+      [1904, 1064],
+      [2544, 1424],
+    ]) {
+      const boxes = widgetLayout(widgets, width, height, mode);
+      const clock = boxes.find((b) => b.type === 'clock');
+      const calendar = boxes.find((b) => b.type === 'calendar');
+      assert.deepEqual([clock.x, clock.y, calendar.y], [0, 0, 0]);
+      assert.equal(calendar.x - clock.w, 8);
+      const edge = calendar.x + calendar.w;
+      for (const iconSize of [50, 74, 110]) {
+        const { slots } = itemLayout([], { iconSize, showLabels: true }, width, height, boxes);
+        const first = slots.filter((s) => s.y === 0);
+        assert.equal(first[0].x + first[0].w, width);
+        if (first.length > 1) assert.equal(first.at(-1).x, edge + 4);
+        assertVisible([...boxes, ...slots], width, height);
+      }
+    }
+  }
+});
+
+test('a row crossing stacked widgets respects the widest edge, independent of widget order', () => {
+  const a = { type: 'note', x: 0, y: 0, w: 402, h: 122 };
+  const b = { type: 'search', x: 68, y: 130, w: 153, h: 62 };
+  const layout = (boxes) => itemLayout([], { iconSize: 74, showLabels: true }, 1000, 392, boxes).slots;
+  const slots = layout([a, b]);
+  assert.deepEqual(slots, layout([b, a]));
+  assert.ok(slots.some((s) => s.y > 0 && s.y < 122 && s.x === 406));
+  assert.ok(slots.every((s) => ![a, b].some((widget) => intersects(s, widget, 4))));
 });

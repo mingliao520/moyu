@@ -21,9 +21,9 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 .app::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(#08102844,transparent 20%), rgba(0,0,0,var(--bg-overlay, .12)); pointer-events: none; }
 .widget button:hover { background-color: #ffffff22; }
 .todo-form:focus-within { border-color: #aaaaff; background: #212845b8; }
-.desktop { position: absolute; inset: 0; outline: none !important; }
+.desktop { position: absolute; inset: 8px; outline: none !important; }
 .desktop-items, .widgets { position: absolute; inset: 0; }
-.desktop-item { position: absolute; padding: 8px 3px; display: flex; flex-direction: column; align-items: center; gap: 6px; border-radius: 15px; cursor: default; transition: background .16s; }
+.desktop-item { position: absolute; padding: 6px 3px; display: flex; flex-direction: column; align-items: center; gap: 4px; border-radius: 15px; cursor: default; transition: background .16s; }
 .desktop-item:hover, .desktop-item.selected { background: #d8deff20; box-shadow: inset 0 0 0 1px #ffffff24; }
 .desktop-item.dragging { opacity: .5; }
 .item-icon { flex: none; width: var(--icon-size); height: var(--icon-size); border-radius: 26%; display: grid; place-items: center; font-size: calc(var(--icon-size) * .56); background: linear-gradient(145deg,#9096ff,#6558c9); box-shadow: 0 5px 16px #08082438, inset 0 1px 1px #ffffff59; }
@@ -143,7 +143,7 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 #restoreExplorer { width: 36px; height: 32px; }
 .desktop-edge:has(.page-indicator:not(.hidden)) #restoreExplorer { height: 25px; }
 #restoreExplorer:hover { background: #343e62; }
-.page-indicator { width: 94px; height: 30px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.page-indicator { width: min(94px,100%); height: 30px; font-size: 11px; font-variant-numeric: tabular-nums; }
 .page-indicator span { flex: 1; white-space: nowrap; text-align: center; }
 .page-indicator span span { color: #b4c0dc; }
 .page-indicator span span::before { content: "/"; margin: 0 2px; }

@@ -47,28 +47,31 @@ app.on('web-contents-created', (_event, contents) => {
       const edges = await contents.executeJavaScript(`(() => {
         const find=s=>document.querySelector(s);
         const bounds=find('#desktop').getBoundingClientRect();
-        const result=[bounds.left,bounds.right===innerWidth,find('.clock').getBoundingClientRect().left];
+        const result=[bounds.left,innerWidth-bounds.right,find('.clock').getBoundingClientRect().left,find('.clock').getBoundingClientRect().top];
         // Move the clock and other panels out of the way of the leftmost cell.
         find('#settingsButton').click();
         find('[data-tab="widgets"]').click();
-        const toggles=Array.from(document.querySelectorAll('[data-widget]:checked'));
-        for(const toggle of toggles)toggle.click();
+        const active=Array.from(document.querySelectorAll('[data-widget]:checked'),input=>input.dataset.widget);
+        for(const type of active)find('[data-widget="'+type+'"]').click();
+        find('#modalClose').click();
         for (const x of [1,innerWidth-1]) {
           const dataTransfer=new DataTransfer();
           dataTransfer.setData('text/moyu-item','virtual');
-          find('#desktopItems').dispatchEvent(new DragEvent('drop',{clientX:x,clientY:180,dataTransfer,bubbles:true,cancelable:true}));
+          document.elementFromPoint(x,180).dispatchEvent(new DragEvent('drop',{clientX:x,clientY:180,dataTransfer,bubbles:true,cancelable:true}));
           const icon=find('.desktop-item').getBoundingClientRect();
-          result.push(x===1?icon.left===0:icon.right===innerWidth);
+          result.push(x===1?icon.left===8:icon.right===innerWidth-8);
         }
-        for(const toggle of toggles)toggle.click();
+        document.dispatchEvent(new KeyboardEvent('keydown',{key:',',ctrlKey:true}));
+        find('[data-tab="widgets"]').click();
+        for(const type of active)find('[data-widget="'+type+'"]').click();
         find('#modalClose').click();
         return result;
       })()`);
-      assert.deepEqual(edges, [0, true, 0, true, true]);
+      assert.deepEqual(edges, [8, 8, 8, 8, true, true]);
       const shortcuts = await contents.executeJavaScript(`(() => {
         const find=selector=>document.querySelector(selector);
         const pins=()=>Array.from(document.querySelectorAll('.favorites [data-pin]'),button=>button.dataset.pin);
-        const result=[!find('#dock'),find('#desktop').getBoundingClientRect().bottom===innerHeight,pins()];
+        const result=[!find('#dock'),find('#desktop').getBoundingClientRect().bottom===innerHeight-8,pins()];
         const transfer=new DataTransfer();
         transfer.setData('text/moyu-pin','link');
         find('[data-pin="virtual"]').dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));
@@ -85,7 +88,7 @@ app.on('web-contents-created', (_event, contents) => {
         const dataTransfer=new DataTransfer();
         dataTransfer.setData('text/moyu-item','virtual');
         find('#desktopItems').dispatchEvent(new DragEvent('drop',{clientX:1150,clientY:innerHeight-1,dataTransfer,bubbles:true,cancelable:true}));
-        result.push(find('.desktop-item').getBoundingClientRect().bottom===innerHeight);
+        result.push(find('.desktop-item').getBoundingClientRect().bottom===innerHeight-8);
         return result;
       })()`);
       assert.deepEqual(shortcuts, [
@@ -128,7 +131,7 @@ app.on('web-contents-created', (_event, contents) => {
         values.push(!!find('#settingsButton'));
         return values;
       })()`);
-      assert.deepEqual(utilities, [0, 7, 0, 'link', true, 'virtual', 'searchInput', '', true, true]);
+      assert.deepEqual(utilities, [8, 7, 8, 'link', true, 'virtual', 'searchInput', '', true, true]);
       const profile = await contents.executeJavaScript(`(() => {
         const find = s => document.querySelector(s);
         const key = (el,key) => el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));

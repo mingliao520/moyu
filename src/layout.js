@@ -1,5 +1,8 @@
-// Coordinates are local to the work area, which spans the full window.
+// All coordinates are local to the inset desktop. CSS supplies the outer margin once.
 const desktopLayout = (() => {
+  const spacing = 6;
+  const iconGap = 4;
+  const magnets = 12;
   const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
   function intersects(a, b, gap = 0) {
     return a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
@@ -15,7 +18,7 @@ const desktopLayout = (() => {
     system: [850, 26],
   };
   function defaultBoxes(visible, width, height, mode) {
-    const gap = Math.round(clamp(Math.min(width / 77, height / 40), 9, 20));
+    const gap = 8;
     const col = Math.floor(clamp(width * (mode === 'workbench' ? 0.29 : 0.227), 218, 374));
     const panelWidth = Math.min(2 * col + gap, width - 144);
     const half = Math.floor((panelWidth - gap) / 2);
@@ -23,7 +26,7 @@ const desktopLayout = (() => {
     const active = (types) => types.filter((type) => shown.has(type));
     const fields = active(['profile', 'search']);
     const actions = active(['add', 'newFolder', 'todoLauncher', 'noteLauncher', 'settings']);
-    const toolGap = Math.round(clamp(gap * 0.65, 8, 14));
+    const toolGap = spacing;
     const toolCount = fields.length + actions.length;
     const textWidth = (shown.has('profile') ? 116 : 0) + (shown.has('search') ? 166 : 0);
     const available = panelWidth - Math.max(0, toolCount - 1) * toolGap;
@@ -39,9 +42,7 @@ const desktopLayout = (() => {
     const cards = active(['recent', 'favorites', 'system', 'date']);
     const split = cards.length === 4 && panelWidth < 630 && height >= 450;
     const footerRows = split ? [cards.slice(0, 2), cards.slice(2)] : cards.length ? [cards] : [];
-    const margin = Math.round(clamp((height - 490) / 10, 0, 20));
-    const innerHeight = Math.min(height - toolHeight - margin * 2, Math.round(clamp(width * 0.5, 540, 770)));
-    const top = Math.max(margin, Math.round((height - innerHeight - toolHeight) * 0.32));
+    const innerHeight = Math.min(height - toolHeight, Math.round(clamp(width * 0.5, 540, 770)));
     const footer = Math.round(clamp(innerHeight * (split ? 0.13 : 0.153), 66, 114));
     const main = innerHeight - footerRows.length * (footer + gap);
     const boxes = {};
@@ -52,17 +53,17 @@ const desktopLayout = (() => {
       const x = rows[0].length ? i * (half + gap) : 0;
       const high = Math.round(i === 0 ? main * 0.37 : main * 0.56);
       if (group.length === 2) {
-        put(group[0], x, top, half, high);
-        put(group[1], x, top + high + gap, half, main - high - gap);
+        put(group[0], x, 0, half, high);
+        put(group[1], x, high + gap, half, main - high - gap);
       } else if (group.length) {
         const single = group[0];
-        put(single, x, top, half, single === 'clock' ? high : Math.round(main * 0.64));
+        put(single, x, 0, half, single === 'clock' ? high : Math.round(main * 0.64));
       }
     }
     // The lower cards and launchers only share initial coordinates. They never
     // reserve a strip across the desktop and can all move independently.
     const below = () =>
-      Object.keys(boxes).length ? Math.max(...Object.values(boxes).map((b) => b.y + b.h)) + gap : top;
+      Object.keys(boxes).length ? Math.max(...Object.values(boxes).map((b) => b.y + b.h)) + gap : 0;
     for (const row of footerRows) {
       const y = below();
       const span = Math.min(width - 144, Math.max(panelWidth, row.length * 150 + (row.length - 1) * gap));
@@ -90,10 +91,10 @@ const desktopLayout = (() => {
     }
     if (shown.has('video')) {
       const w = Math.min(width, Math.round(clamp(((height * 0.74 - 84) * 9) / 16 + 22, 238, 354)));
-      const h = Math.min(height - margin * 2, Math.round(((w - 22) * 16) / 9) + 84);
+      const h = Math.min(height, Math.round(((w - 22) * 16) / 9) + 84);
       // Leave the outermost icon column reachable when there is room.
       const inset = Math.min(136, Math.max(0, width - panelWidth - w - spacing));
-      put('video', width - w - inset, margin, w, h);
+      put('video', width - w - inset, 0, w, h);
     }
     return boxes;
   }
@@ -116,8 +117,6 @@ const desktopLayout = (() => {
     favorites: [150, 66],
     video: [218, 176],
   };
-  const spacing = 8;
-  const magnets = 12;
   // Candidate positions include the projection of the pointer, the screen limits and
   // every neighbouring edge. The nearest legal position can lie between grid lines.
   function placeBox(box, others, width, height, snap = false) {
@@ -319,24 +318,42 @@ const desktopLayout = (() => {
 
   function iconDimensions(settings) {
     const size = Math.round(clamp(Number(settings.iconSize) || 74, 50, 110) * 0.78);
-    const w = Math.max(96, size + 32);
-    const h = size + (settings.showLabels ? 42 : 18);
+    const w = Math.max(88, size + 20);
+    const h = size + (settings.showLabels ? 36 : 12);
     return { size, w, h };
   }
-  function itemLayout(items, settings, width, height, widgets) {
+  function itemLayout(items, settings, width, height, widgets, navigation) {
     widgets = widgets.filter((b) => b.type !== 'video');
     const { size, w, h } = iconDimensions(settings);
     const slots = [];
-    // Distribute rounding remainders between cells, keeping all four edges usable.
-    const columnCount = Math.floor((width + 12) / (w + 12));
-    const rowCount = Math.floor((height + 10) / (h + 10));
+    // Fit columns to the open stretches of each row, so a partially covered
+    // cell at a widget edge does not leave a whole column of empty space.
+    // Stacked widgets can intersect the same row. Sweep from the rightmost
+    // occupied edge, including when the lower widget is narrower.
+    widgets.sort((a, b) => b.x + b.w - (a.x + a.w));
+    const rowCount = Math.floor((height + iconGap) / (h + iconGap));
+    function fillRow(y, left, right) {
+      const count = Math.floor((right - left + iconGap) / (w + iconGap));
+      for (let i = 0; i < count; i++) {
+        const x =
+          count === 1
+            ? left === 0 && right < width
+              ? 0
+              : right - w
+            : right - w - Math.round((i * (right - left - w)) / (count - 1));
+        const slot = { x, y, w, h };
+        if (!navigation || !intersects(slot, navigation, iconGap)) slots.push(slot);
+      }
+    }
     for (let row = 0; row < rowCount; row++) {
       const y = rowCount === 1 ? 0 : Math.round((row * (height - h)) / (rowCount - 1));
-      for (let col = columnCount - 1; col >= 0; col--) {
-        const x = columnCount === 1 ? width - w : Math.round((col * (width - w)) / (columnCount - 1));
-        const slot = { x, y, w, h };
-        if (!widgets.some((b) => intersects(slot, b, 8))) slots.push(slot);
+      let right = width;
+      for (const b of widgets) {
+        if (b.y >= y + h + iconGap || b.y + b.h + iconGap <= y) continue;
+        fillRow(y, b.x + b.w + iconGap, right);
+        right = Math.min(right, b.x - iconGap);
       }
+      fillRow(y, 0, right);
     }
     // The caller can retry using the responsive default arrangement.
     if (!slots.length) return null;
@@ -350,7 +367,8 @@ const desktopLayout = (() => {
         target &&
         settings.layout === 'free' &&
         !occupied(target, page) &&
-        !widgets.some((b) => intersects(target, b, 6))
+        (!navigation || !intersects(target, navigation, iconGap)) &&
+        !widgets.some((b) => intersects(target, b, iconGap))
       )
         slot = target;
       if (!slot) {
@@ -405,7 +423,7 @@ const desktopLayout = (() => {
       if (cost >= best) continue;
       let priority = 0;
       for (const box of occupied) {
-        if (!intersects(slot, box, 6)) continue;
+        if (!intersects(slot, box, iconGap)) continue;
         priority = 1;
         if (Number.isFinite(box.item.x) && Number.isFinite(box.item.y)) {
           priority = 2;
@@ -419,7 +437,7 @@ const desktopLayout = (() => {
       }
     }
     if (best < penalty) return { ...layout, navigation };
-    const adjusted = itemLayout(items, settings, width, height, [...widgets, navigation]);
+    const adjusted = itemLayout(items, settings, width, height, widgets, navigation);
     return adjusted && { ...adjusted, navigation };
   }
   return {
