@@ -2,8 +2,12 @@ const { app, BrowserWindow, ipcMain, dialog, shell, screen } = require('electron
 const path = require('path');
 const fs = require('fs');
 const popupStyles = require('./src/popup');
+const { pathToFileURL } = require('node:url');
+const { createVideoView } = require('./src/video-view');
+const desktopURL = pathToFileURL(path.join(__dirname, 'src/index.html')).href;
 
 let mainWindow;
+let videoView;
 const isDev = process.argv.includes('--dev');
 const launcherTypes = ['newFolder', 'todoLauncher', 'noteLauncher'];
 const defaultConfig = {
@@ -13,8 +17,8 @@ const defaultConfig = {
   pinnedIds: [],
   desktop: { mode: 'desktop', layout: 'grid', iconSize: 74, showLabels: true, locked: false, page: 0, pages: 1 },
   background: { type: 'twilight', color: '#111827', color2: '#312e81', image: '', fit: 'cover', blur: 0, opacity: 1, overlay: 0.12, themeName: '暮色山湖' },
-  widgets: ['clock', 'todo', 'note', 'calendar', 'recent', 'system', 'date', 'profile', 'search', 'add', ...launcherTypes, 'settings', 'favorites'].map(type => ({
-    id: type, type, visible: !['date', 'system', 'favorites'].includes(type), opacity: .86
+  widgets: ['clock', 'todo', 'note', 'calendar', 'recent', 'system', 'date', 'profile', 'search', 'add', ...launcherTypes, 'settings', 'favorites', 'video'].map(type => ({
+    id: type, type, visible: !['date', 'system', 'favorites', 'video'].includes(type), opacity: .86
   })),
   todos: [],
   note: '',
@@ -94,7 +98,10 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false }
   });
   mainWindow.setMenu(null);
-  mainWindow.loadFile(path.join(__dirname, 'src/index.html'));
+  mainWindow.webContents.on('will-navigate', event => event.preventDefault());
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  videoView = createVideoView(mainWindow);
+  mainWindow.loadURL(desktopURL);
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if ((input.key === 'F4' && input.alt) || (input.key === 'w' && (input.control || input.meta))) {
@@ -122,29 +129,40 @@ app.whenReady().then(() => {
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
-ipcMain.handle('config:load', () => readConfig());
-ipcMain.handle('config:save', (_event, value) => saveConfig(value));
-ipcMain.handle('system:info', () => ({ platform: process.platform, arch: process.arch, version: app.getVersion(), userData: app.getPath('userData') }));
-ipcMain.handle('dialog:files', async (_event, options = {}) => {
+// OS and config access belongs only to our own local top-level document.
+function handleDesktop(channel, handler) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents ||
+        event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== desktopURL) {
+      throw new Error('仅桌面主窗口可调用此操作');
+    }
+    return handler(event, ...args);
+  });
+}
+handleDesktop('video:control', (_event, command, data) => videoView.control(command, data));
+handleDesktop('config:load', () => readConfig());
+handleDesktop('config:save', (_event, value) => saveConfig(value));
+handleDesktop('system:info', () => ({ platform: process.platform, arch: process.arch, version: app.getVersion(), userData: app.getPath('userData') }));
+handleDesktop('dialog:files', async (_event, options = {}) => {
   const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', ...(options.multiple ? ['multiSelections'] : [])], filters: options.filters || [] });
   return result.canceled ? [] : result.filePaths;
 });
-ipcMain.handle('dialog:folder', async () => {
+handleDesktop('dialog:folder', async () => {
   const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] });
   return result.canceled ? null : result.filePaths[0];
 });
-ipcMain.handle('dialog:image', async () => {
+handleDesktop('dialog:image', async () => {
   const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'], filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'] }] });
   return result.canceled ? null : result.filePaths[0];
 });
-ipcMain.handle('item:icon', async (_event, target) => {
+handleDesktop('item:icon', async (_event, target) => {
   if (typeof target !== 'string' || !path.isAbsolute(target) || target.startsWith('\\\\')) return '';
   try {
     const icon = await app.getFileIcon(target, { size: 'large' });
     return icon.isEmpty() ? '' : icon.toDataURL();
   } catch { return ''; }
 });
-ipcMain.handle('item:open', async (_event, item) => {
+handleDesktop('item:open', async (_event, item) => {
   if (!item || typeof item !== 'object') return { ok: false, error: '项目数据无效' };
   if (item.type === 'url') {
     try { const url = new URL(item.target); if (!['http:', 'https:'].includes(url.protocol)) return { ok: false, error: '仅允许打开 http 或 https 网址' }; await shell.openExternal(url.toString()); return { ok: true }; } catch { return { ok: false, error: '网址格式无效' }; }
@@ -155,29 +173,29 @@ ipcMain.handle('item:open', async (_event, item) => {
   const result = await shell.openPath(target);
   return result ? { ok: false, error: result } : { ok: true };
 });
-ipcMain.handle('item:reveal', async (_event, target) => {
+handleDesktop('item:reveal', async (_event, target) => {
   const resolved = path.resolve(String(target || ''));
   if (!fs.existsSync(resolved)) return { ok: false, error: '路径不存在' };
   shell.showItemInFolder(resolved); return { ok: true };
 });
-ipcMain.handle('path:exists', (_event, target) => Boolean(target && fs.existsSync(path.resolve(String(target)))));
-ipcMain.handle('path:kind', (_event, target) => {
+handleDesktop('path:exists', (_event, target) => Boolean(target && fs.existsSync(path.resolve(String(target)))));
+handleDesktop('path:kind', (_event, target) => {
   try {
     const resolved = path.resolve(String(target || ''));
     if (!resolved || !fs.existsSync(resolved)) return { exists: false, kind: 'missing' };
     return { exists: true, kind: fs.statSync(resolved).isDirectory() ? 'folder' : 'file' };
   } catch { return { exists: false, kind: 'missing' }; }
 });
-ipcMain.handle('config:export', async (_event, config) => {
+handleDesktop('config:export', async (_event, config) => {
   const result = await dialog.showSaveDialog(mainWindow, { defaultPath: '摸鱼神器-桌面配置.json', filters: [{ name: '桌面配置', extensions: ['json'] }] });
   if (result.canceled || !result.filePath) return { ok: false, canceled: true };
   try { safeWrite(result.filePath, mergeConfig(config)); return { ok: true, path: result.filePath }; } catch (error) { return { ok: false, error: error.message }; }
 });
-ipcMain.handle('config:import', async () => {
+handleDesktop('config:import', async () => {
   const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'], filters: [{ name: '桌面配置', extensions: ['json'] }] });
   if (result.canceled || !result.filePaths[0]) return { ok: false, canceled: true };
   try { const value = JSON.parse(fs.readFileSync(result.filePaths[0], 'utf8')); return { ok: true, config: mergeConfig(value) }; } catch (error) { return { ok: false, error: '配置文件无法读取' }; }
 });
-ipcMain.handle('app:reload', () => { if (mainWindow) mainWindow.reload(); return { ok: true }; });
-ipcMain.handle('app:quit', () => { if (mainWindow) { mainWindow.__allowClose = true; mainWindow.close(); } app.quit(); return { ok: true }; });
-ipcMain.handle('window:toggle-fullscreen', () => { if (mainWindow) mainWindow.setFullScreen(!mainWindow.isFullScreen()); return mainWindow ? mainWindow.isFullScreen() : false; });
+handleDesktop('app:reload', () => { if (mainWindow) mainWindow.reload(); return { ok: true }; });
+handleDesktop('app:quit', () => { if (mainWindow) { mainWindow.__allowClose = true; mainWindow.close(); } app.quit(); return { ok: true }; });
+handleDesktop('window:toggle-fullscreen', () => { if (mainWindow) mainWindow.setFullScreen(!mainWindow.isFullScreen()); return mainWindow ? mainWindow.isFullScreen() : false; });

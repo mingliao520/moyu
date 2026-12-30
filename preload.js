@@ -1,5 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('moyu', {
+  videoControl: (command, data) => ipcRenderer.invoke('video:control', command, data),
+  onVideoState: (callback) => ipcRenderer.on('video:state', (_event, state) => callback(state)),
   loadConfig: () => ipcRenderer.invoke('config:load'),
   saveConfig: (config) => ipcRenderer.invoke('config:save', config),
   systemInfo: () => ipcRenderer.invoke('system:info'),

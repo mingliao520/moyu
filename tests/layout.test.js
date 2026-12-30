@@ -35,6 +35,7 @@ function assertVisible(boxes, width, height) {
   }
 }
 test('all visibility combinations leave at least one usable desktop slot', () => {
+  const all = [...widgets, { type: 'video' }];
   for (const [width, height] of [
     [680, 520],
     [714, 337],
@@ -43,8 +44,8 @@ test('all visibility combinations leave at least one usable desktop slot', () =>
     [1920, 990],
     [3300, 1200],
   ]) {
-    for (let mask = 0; mask < 1 << widgets.length; mask++) {
-      const shown = widgets.filter((w, i) => mask & (1 << i));
+    for (let mask = 0; mask < 1 << all.length; mask++) {
+      const shown = all.filter((w, i) => mask & (1 << i));
       const boxes = widgetLayout(shown, width, height);
       assert.equal(boxes.length, shown.length);
       assertVisible(boxes, width, height);
@@ -148,7 +149,7 @@ test('clamping, automatic rearrangement and resizing at screen edges leave room 
 });
 test('a collapsed or hidden date retains its custom size after restore, including across display changes', () => {
   const date = { type: 'date', size: { w: 350, h: 205 }, position: { x: 0.6, y: 0.25 } };
-  const config = [...widgets.slice(0, -1), date];
+  const config = [...widgets.slice(0, -1), date, { type: 'video' }];
   const layout = () => widgetLayout(config, 1500, 800);
   const find = () => layout().find((b) => b.type === 'date');
   const full = find();

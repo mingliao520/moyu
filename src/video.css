@@ -1,0 +1,67 @@
+.symbol-video { background: #a789fc2b; color: #c8b5ff; }
+.widget.video { --accent: #c1b5ff; --head: 40px; background: linear-gradient(154deg,#252747eb,#11152cf5); }
+.video .widget-header { padding: 0 10px 0 13px; }
+.video .widget-title { font-size: 14px; gap: 6px; }
+.video .widget-controls { opacity: .86; }
+.video .widget-body { padding: 0 10px; font-size: 13px; }
+.video-home {
+  position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; height: calc(100% - 10px); padding: 0 clamp(6px,4cqw,24px); gap: clamp(9px,3cqh,18px);
+  overflow: hidden; border-radius: 13px; background:
+    radial-gradient(ellipse 85% 55% at 10% 27%, #595ac45c, transparent),
+    radial-gradient(ellipse 80% 65% at 99% 65%, #a755af35, transparent),
+    linear-gradient(170deg,#181e42,#0c1026);
+}
+.video-home::before, .video-home::after {
+  content: ''; position: absolute; z-index: -1; width: 125%; aspect-ratio: 1.65; border-radius: 50%;
+  transform: rotate(-28deg); border: 1px solid #c8caff21; box-shadow: 0 0 24px #afaafe13; top: 7%;
+}
+.video-home::after { transform: rotate(31deg); top: 11%; }
+.video .video-art {
+  display: grid; place-items: center; width: clamp(54px,min(24cqw,23cqh),99px); aspect-ratio: 1; border-radius: 50%; margin-bottom: 5cqh;
+  background: linear-gradient(136deg,#c6cdff70,#7468fa76 40%,#f392ef49); color: #fff; font-size: clamp(25px,11cqw,46px);
+  box-shadow: inset 0 0 0 1px #fff3, inset 2px 2px 4px #fffa, inset -1px -2px 4px #b6e2ff82, 0 6px 60px #9a88ff77, 0 0 0 10px #c8d1ff0b;
+}
+.video .video-art:hover { transform: scale(1.06); }
+.video-art .glyph { fill: currentColor; stroke-width: 1; }
+.video-sources, .video-link { display: flex; width: min(100%,350px); gap: 8px; }
+.video .video-sources button {
+  flex: 1; flex-direction: column; border: 1px solid #e3e9ff24; border-radius: 14px; padding: clamp(9px,3cqh,18px) 0;
+  background: #b4beff0e; font-size: 14px; color: #f5f6ff;
+}
+.video-sources .glyph { font-size: 28px; color: #ffaac5; }
+.video-sources button:first-child .glyph { color: white; filter: drop-shadow(2px 1px #ee4175) drop-shadow(-2px -1px #32d9de); }
+.video-link { align-items: center; padding: 4px; border: 1px solid #ffffff2e; border-radius: 13px; background: #0d102888; }
+.video-link:focus-within { border-color: #b0abff; }
+.video-link input { flex: 1; padding-left: 7px; font-size: 13px; }
+.video-link button { width: 32px; height: 32px; background: #7665d9; font-size: 17px; }
+.video-player { display: flex; flex-direction: column; height: 100%; }
+.video-stage {
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: 9px;
+  flex-direction: column; min-height: 0; background: #080912; border-radius: 10px; color: var(--muted);
+}
+.video-recovery { display: flex; gap: 6px; }
+.video-recovery button:last-child { background: #ffffff1c; }
+.video-stage button { color: white; padding: 5px 8px; background: #7260c7; }
+.video-bar, .video-modes { display: flex; gap: 3px; align-items: center; }
+.video-bar { flex: none; height: 42px; padding-right: 18px; }
+.video-bar > button { width: 29px; height: 29px; font-size: 17px; }
+.video-modes { margin-left: auto; background: #07092473; padding: 3px; border-radius: 9px; }
+.video-modes button { padding: 3px 8px; font-size: 12px; }
+.video-modes button[aria-pressed="true"] { background: #aba3ff42; color: white; }
+.video .video-sources button:hover, .video .video-link button:hover, .video-stage button:hover { background: #6654b9; }
+@container (max-height: 340px) {
+  .video .video-art { display: none; }
+  .video-home { padding-block: 4px; }
+}
+@container (max-height: 226px) {
+  .video .video-sources button { flex-direction: row; font-size: 12px; }
+  .video-sources .glyph { font-size: 18px; }
+}
+@container (max-width: 280px) {
+  .video-bar { gap: 0; padding-right: 12px; }
+  .video-bar > button { width: 22px; font-size: 15px; }
+  .video-modes button { padding-inline: 4px; }
+  .video .widget-header { gap: 2px; padding: 0 8px; }
+  .video-link input { font-size: 12px; padding-left: 3px; }
+}

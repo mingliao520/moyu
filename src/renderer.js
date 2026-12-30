@@ -42,6 +42,7 @@
     add: '添加项目',
     settings: '设置',
     favorites: '常用项目',
+    video: '视频小窗',
     newFolder: '新建文件夹',
     todoLauncher: '待办入口',
     noteLauncher: '笔记入口',
@@ -725,6 +726,17 @@
     }
   }
 
+  const player = createVideoWidget({
+    notify,
+    debounceSave,
+    fit(ratio) {
+      const video = config.widgets.find((w) => w.type === 'video');
+      if (video.visible === false || video.collapsed || config.desktop.locked || cancelWidgetGesture) return;
+      const next = desktopLayout.fitVideo(boxes, ratio, desktop.clientWidth, desktop.clientHeight);
+      if (next !== boxes) saveBoxes(next, 'video');
+    },
+  });
+
   let todoDraft = '';
   function renderWidgets() {
     cancelWidgetGesture?.();
@@ -810,6 +822,10 @@
       widgets.appendChild(el);
       makeWidgetDraggable(el, widget);
     }
+    player.mount(
+      widgets.querySelector('.widget.video'),
+      config.widgets.find((w) => w.type === 'video')
+    );
     renderUsername();
     renderTodoList();
     renderCalendar();
@@ -935,6 +951,7 @@
       add: '添加文件、目录或网址',
       settings: '外观、布局与退出',
       favorites: '固定常用快捷方式',
+      video: '抖音、哔哩哔哩',
       newFolder: '创建收纳文件夹',
       todoLauncher: '一键打开待办事项',
       noteLauncher: '一键打开快速笔记',
@@ -963,7 +980,7 @@
       btn.onclick = () => {
         const w = config.widgets.find((v) => v.type === btn.dataset.addWidget);
         const fresh = w.visible === false && !w.position && !w.anchor && !w.size && !config.desktop.locked;
-        if (fresh) {
+        if (fresh && w.type !== 'video') {
           const area = desktop.getBoundingClientRect();
           const sizes = {
             date: [235, 120],
@@ -1576,6 +1593,7 @@
       on('importConfig', 'click', async () => {
         const result = await window.moyu.importConfig();
         if (result.ok) {
+          player.reset();
           config = result.config;
           closeModal();
           renderAll();

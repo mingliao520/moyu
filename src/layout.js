@@ -65,7 +65,9 @@ const desktopLayout = (() => {
       Object.keys(boxes).length ? Math.max(...Object.values(boxes).map((b) => b.y + b.h)) + gap : top;
     for (const row of footerRows) {
       const y = below();
-      const span = Math.min(width - 144, Math.max(panelWidth, row.length * 150 + (row.length - 1) * gap));
+      const span = shown.has('video')
+        ? panelWidth
+        : Math.min(width - 144, Math.max(panelWidth, row.length * 150 + (row.length - 1) * gap));
       const cell = Math.floor((span + gap) / row.length) - gap;
       row.forEach((type, i) => put(type, i * (cell + gap), y, cell, footer));
     }
@@ -88,6 +90,14 @@ const desktopLayout = (() => {
       put(type, x, y, actionSize, actionSize);
       x += actionSize + toolGap;
     }
+    if (shown.has('video')) {
+      // A narrow desktop must keep the lower right shortcut slot usable.
+      const free = width - Math.max(0, ...Object.values(boxes).map((b) => b.x + b.w)) - spacing;
+      const w = Math.min(free, Math.round(clamp(((height * 0.74 - 84) * 9) / 16 + 22, 238, 354)));
+      const bottom = free < w + 144 ? 140 : margin;
+      const h = Math.min(height - bottom - margin, Math.round(((w - 22) * 16) / 9) + 84);
+      put('video', width - w, margin, w, h);
+    }
     return boxes;
   }
 
@@ -107,6 +117,7 @@ const desktopLayout = (() => {
     todoLauncher: [44, 44],
     noteLauncher: [44, 44],
     favorites: [150, 66],
+    video: [218, 176],
   };
   const spacing = 8;
   const magnets = 12;
@@ -205,13 +216,24 @@ const desktopLayout = (() => {
     // screen layout when temporarily switching to a smaller display.
     const pinned = (type) => visible.some((w) => w.type === type && (w.position || w.size || w.anchor));
     planned.sort((a, b) => Number(pinned(b.type)) - Number(pinned(a.type)));
-    return (
-      fitBoxes(planned, width, height) ||
-      visible.map((w) => ({
-        ...defaults[w.type],
-        ...(w.collapsed ? { h: 42 } : {}),
-      }))
-    );
+    const fitted = fitBoxes(planned, width, height);
+    if (fitted) return fitted;
+    // Prefer shrinking a new video window to resetting the user's existing layout.
+    const video = planned.find((b) => b.type === 'video');
+    if (video && !pinned('video')) {
+      const rest = planned.filter((b) => b !== video);
+      for (let step = 1; step <= 10; step++) {
+        const [minW, minH] = minimum.video;
+        const w = Math.round(video.w + ((minW - video.w) * step) / 10);
+        const h = Math.round(video.h + ((Math.min(video.h, minH) - video.h) * step) / 10);
+        const next = fitBoxes([...rest, { ...video, x: width - w, w, h }], width, height);
+        if (next) return next;
+      }
+    }
+    return visible.map((w) => ({
+      ...defaults[w.type],
+      ...(w.collapsed ? { h: 42 } : {}),
+    }));
   }
 
   function moveWidget(boxes, type, x, y, width, height) {
@@ -257,6 +279,31 @@ const desktopLayout = (() => {
       next.y = Math.min(next.y, height - next.h);
       const fitted = fitBoxes([next, ...rest], width, height);
       if (fitted) return fitted;
+    }
+    return boxes;
+  }
+
+  // The player has 11px side insets, a 40px header and a 42px toolbar.
+  // Change only its own footprint. If space is tight, the media still fits
+  // inside the original frame using object-fit: contain.
+  function fitVideo(boxes, ratio, width, height) {
+    const current = boxes.find((b) => b.type === 'video');
+    if (!current || current.h <= 84 || !Number.isFinite(ratio) || ratio <= 0) return boxes;
+    const rest = boxes.filter((b) => b !== current);
+    const area = (current.w - 22) * (current.h - 84);
+    const max = Math.min(width - 22, (height - 84) * ratio);
+    const min = Math.max(minimum.video[0] - 22, (minimum.video[1] - 84) * ratio);
+    const preferred = Math.min(max, Math.max(min, Math.sqrt(area * ratio)));
+    for (let step = 0; step <= 12 && preferred >= min; step++) {
+      const inner = preferred - ((preferred - min) * step) / 12;
+      const w = Math.round(inner) + 22,
+        h = Math.round(inner / ratio) + 84;
+      const x = current.x + ((current.w - w) * current.x) / Math.max(1, width - current.w);
+      const y = current.y + ((current.h - h) * current.y) / Math.max(1, height - current.h);
+      const box = placeBox({ type: 'video', x, y, w, h }, rest, width, height);
+      if (!box) continue;
+      const next = [...rest, box];
+      if (itemLayout([], { iconSize: 110, showLabels: true }, width, height, next)) return next;
     }
     return boxes;
   }
@@ -373,6 +420,7 @@ const desktopLayout = (() => {
     desktopItemsLayout,
     moveWidget,
     resizeWidget,
+    fitVideo,
     minimum,
     iconDimensions,
   };
