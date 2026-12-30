@@ -2,6 +2,7 @@
 // rectangle. A desktop re-render must not recreate the remote page.
 function createVideoWidget({ notify, debounceSave, fit }) {
   const api = window.moyu;
+  let expanded = false;
   let panel,
     widget,
     stage,
@@ -17,9 +18,15 @@ function createVideoWidget({ notify, debounceSave, fit }) {
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(sync);
   };
-  const overlays = ['modalLayer', 'contextMenu', 'explorer', 'toast'].map((id) => document.getElementById(id));
+  const overlays = ['modalLayer', 'contextMenu', 'profileSearch', 'explorer', 'toast'].map((id) =>
+    document.getElementById(id)
+  );
   const layers = new MutationObserver(schedule);
-  for (const el of overlays) layers.observe(el, { attributes: true, attributeFilter: ['class', 'style'] });
+  const overlaySize = new ResizeObserver(schedule);
+  for (const el of overlays) {
+    layers.observe(el, { attributes: true, attributeFilter: ['class', 'style'] });
+    overlaySize.observe(el);
+  }
   const geometry = new MutationObserver(schedule);
   const resize = new ResizeObserver(schedule);
   window.addEventListener('resize', schedule);
@@ -31,7 +38,6 @@ function createVideoWidget({ notify, debounceSave, fit }) {
     const suspended = !!widget.collapsed;
     const blocked =
       suspended ||
-      document.querySelector('.widget-preview') ||
       overlays.some((el) => {
         if (el.classList.contains('hidden') || (el.id === 'toast' && !el.classList.contains('show'))) return false;
         const b = el.getBoundingClientRect();
@@ -50,6 +56,20 @@ function createVideoWidget({ notify, debounceSave, fit }) {
       lastRect = next;
       control('bounds', { rect, suspended });
     }
+  }
+
+  function updateWindowButton() {
+    panel.classList.toggle('video-maximized', expanded);
+    const button = find('.video-maximize');
+    button.title = expanded ? '还原窗口' : '最大化';
+    button.setAttribute('aria-label', button.title);
+    button.innerHTML = glyph(expanded ? 'restore' : 'expand');
+  }
+
+  function toggleMaximize() {
+    if (!panel || widget.collapsed) return;
+    expanded = !expanded;
+    updateWindowButton();
   }
 
   function reset() {
@@ -100,7 +120,7 @@ function createVideoWidget({ notify, debounceSave, fit }) {
     find('[data-video="page"]').setAttribute('aria-pressed', String(widget.autoFit === false));
     if (state.fitted && widget.autoFit !== false && ratio && Math.abs(ratio - aspect) > 0.01) {
       aspect = ratio;
-      fit(ratio);
+      if (!expanded) fit(ratio);
     }
     schedule();
   }
@@ -122,9 +142,19 @@ function createVideoWidget({ notify, debounceSave, fit }) {
     panel = el;
     widget = config;
     if (!panel) {
+      expanded = false;
       reset();
       return;
     }
+    if (widget.collapsed) expanded = false;
+    const maximize = document.createElement('button');
+    maximize.className = 'video-maximize';
+    maximize.onclick = toggleMaximize;
+    find('.widget-hide').before(maximize);
+    find('.widget-header').ondblclick = (e) => {
+      if (!e.target.closest('button')) toggleMaximize();
+    };
+    updateWindowButton();
     find('.widget-tools').innerHTML =
       button('refresh', 'reset', '重新加载') + button('external', 'external', '在浏览器中打开');
     find('.widget-body').innerHTML = `
@@ -220,5 +250,5 @@ function createVideoWidget({ notify, debounceSave, fit }) {
     resize.observe(stage);
     update();
   }
-  return { mount, reset };
+  return { mount, reset, maximized: () => expanded, toggleMaximize };
 }

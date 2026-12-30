@@ -31,7 +31,13 @@ function assertVisible(boxes, width, height) {
   for (const [i, box] of boxes.entries()) {
     assert.ok(box.w > 0 && box.h > 0 && box.x >= 0 && box.y >= 0);
     assert.ok(box.x + box.w <= width && box.y + box.h <= height, JSON.stringify(box));
-    assert.ok(!boxes.slice(i + 1).some((other) => intersects(box, other)), JSON.stringify(box));
+    // Only the floating player is allowed to overlap another item.
+    if (box.type !== 'video') {
+      assert.ok(
+        !boxes.slice(i + 1).some((other) => other.type !== 'video' && intersects(box, other)),
+        JSON.stringify(box)
+      );
+    }
   }
 }
 test('all visibility combinations leave at least one usable desktop slot', () => {
@@ -277,4 +283,50 @@ test('navigation occupies only a free cell or displaces an automatic icon on cro
       }
     }
   }
+});
+
+test('floating video never changes widget or icon layout, including during overlap and resize', () => {
+  const [w, h] = [1366, 768];
+  const base = widgetLayout(widgets, w, h);
+  const settings = { iconSize: 74, showLabels: true, layout: 'free' };
+  const icons = [{ id: 'test', x: 700, y: 10 }];
+  const reference = desktopItemsLayout(icons, settings, w, h, base, false);
+  const video = { type: 'video', position: { x: 0, y: 0 }, size: { w: 340, h: 550 } };
+  const first = widgetLayout([...widgets, video], w, h);
+  const sameBackground = (boxes) => {
+    assert.deepEqual(
+      boxes.filter((b) => b.type !== 'video'),
+      base
+    );
+    assert.deepEqual(desktopItemsLayout(icons, settings, w, h, boxes, false), reference);
+  };
+  sameBackground(first);
+  const moved = moveWidget(first, 'video', 23, 65, w, h);
+  sameBackground(moved);
+  assert.deepEqual(moved.at(-1), { type: 'video', x: 23, y: 65, w: 340, h: 550 });
+  const resized = resizeWidget(moved, 'video', 850, 650, w, h);
+  assert.equal(resized.at(-1).w, 850);
+  assert.ok(intersects(resized.at(-1), base[0]));
+  sameBackground(resized);
+  const onTop = moveWidget(resized, 'video', 0, 0, w, h);
+  sameBackground(onTop);
+  assert.deepEqual(moveWidget(onTop, 'note', 72, 68, w, h).slice(0, -1), moveWidget(base, 'note', 72, 68, w, h));
+  assert.deepEqual(
+    resizeWidget(onTop, 'calendar', 350, 300, w, h).slice(0, -1),
+    resizeWidget(base, 'calendar', 350, 300, w, h)
+  );
+  assert.deepEqual(moveWidget(onTop, 'video', 5000, -4, w, h).at(-1), {
+    type: 'video',
+    x: w - 850,
+    y: 0,
+    w: 850,
+    h: 650,
+  });
+});
+
+test('a compact profile can shrink to 44 pixels and grow again', () => {
+  const initial = widgetLayout([{ type: 'profile' }], 1200, 800);
+  const compact = resizeWidget(initial, 'profile', 0, 0, 1200, 800);
+  assert.deepEqual([compact[0].w, compact[0].h], [44, 44]);
+  assert.equal(resizeWidget(compact, 'profile', 144, 50, 1200, 800)[0].w, 144);
 });

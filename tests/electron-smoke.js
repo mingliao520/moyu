@@ -129,6 +129,50 @@ app.on('web-contents-created', (_event, contents) => {
         return values;
       })()`);
       assert.deepEqual(utilities, [0, 7, 0, 'link', true, 'virtual', 'searchInput', '', true, true]);
+      const profile = await contents.executeJavaScript(`(() => {
+        const find = s => document.querySelector(s);
+        const key = (el,key) => el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+        const grip = find('.profile .widget-grip');
+        for(let n=0;n<14;n++) key(grip,'ArrowLeft');
+        const profile=find('.widget.profile'),popup=find('#profileSearch'),input=find('#profileQuery');
+        const search=()=>find('#profileButton').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+        const type=q=>{input.value=q;input.dispatchEvent(new Event('input'))};
+        const values=[profile.offsetWidth,!!find('.brand-mark').offsetWidth,!find('#displayName').offsetWidth,!find('#modeName').offsetWidth];
+        search();
+        values.push(find('#contextMenu').classList.contains('hidden'),document.activeElement===input,
+          popup.getBoundingClientRect().bottom<profile.getBoundingClientRect().top);
+        type('快速');
+        values.push(find('.match-name').textContent,find('#searchInput').value,find('.desktop-item').dataset.id);
+        key(input,'Enter');
+        values.push(popup.classList.contains('hidden'),document.activeElement.className);
+        search();
+        type('nothing found');
+        values.push(!!find('.profile-no-match'));
+        key(input,'Escape');
+        values.push(popup.classList.contains('hidden'),document.activeElement.id);
+        for(let n=0;n<5;n++) key(grip,'ArrowRight');
+        values.push(!!find('#displayName').offsetWidth,!!find('#modeName').offsetWidth);
+        return values;
+      })()`);
+      assert.deepEqual(profile, [
+        44,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        '快速笔记',
+        '',
+        'virtual',
+        true,
+        'note-area',
+        true,
+        true,
+        'profileButton',
+        true,
+        true,
+      ]);
       const explorer = await contents.executeJavaScript(`(() => {
         const find = selector=>document.querySelector(selector);
         find('.desktop-item[data-id="virtual"]').click();
@@ -274,7 +318,7 @@ app.once('will-quit', () => {
     return;
   }
   console.log(
-    'PASS: edge drops, launcher widgets, pin migration and reordering, search, legacy config, popup styles and persistence, username, collection browser, widget gallery, resize, collapse, restore, calendar, note, save and quit'
+    'PASS: edge drops, launcher widgets, pin migration and reordering, profile resize and quick search, legacy config, popup styles and persistence, username, collection browser, widget gallery, resize, collapse, restore, calendar, note, save and quit'
   );
 });
 process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }));

@@ -192,12 +192,13 @@
     renderDesktop();
   }
 
+  function matchesSearch(item, query) {
+    return `${item.name} ${item.note || ''} ${item.target || ''}`.toLowerCase().includes(query);
+  }
   function renderDesktop() {
     if (!config) return;
     const q = searchQuery.trim().toLowerCase();
-    const items = config.items.filter((item) =>
-      q ? `${item.name} ${item.note || ''} ${item.target || ''}`.toLowerCase().includes(q) : !item.parentId
-    );
+    const items = config.items.filter((item) => (q ? matchesSearch(item, q) : !item.parentId));
     const width = desktop.clientWidth,
       height = desktop.clientHeight;
     const restoreVisible = !$('restoreExplorer').classList.contains('hidden');
@@ -206,7 +207,7 @@
     if (!layout) {
       // Dispersed custom placements can consume every cell on smaller screens.
       boxes = widgetLayout(
-        config.widgets.map(({ type, visible }) => ({ type, visible })),
+        config.widgets.map((w) => (w.type === 'video' ? w : { type: w.type, visible: w.visible })),
         width,
         height,
         config.desktop.mode
@@ -326,6 +327,7 @@
   }
 
   function showMenu(x, y, actions) {
+    closeProfileSearch();
     menu.innerHTML = actions
       .map((action, index) =>
         action === 'divider'
@@ -492,6 +494,7 @@
   }
 
   function openModal(title, body, actions = [], options = {}) {
+    closeProfileSearch();
     applyPopupStyle();
     modalLayer.innerHTML = `<div class="modal ${options.small ? 'small' : ''}" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <span class="glass-light" aria-hidden="true"></span>
@@ -679,6 +682,119 @@
     );
   }
 
+  const quickSearch = $('profileSearch');
+  const quickInput = $('profileQuery');
+  const quickResults = $('profileResults');
+  let matches = [],
+    activeMatch = -1;
+
+  function closeProfileSearch(restoreFocus = false) {
+    if (quickSearch.classList.contains('hidden')) return;
+    quickSearch.classList.add('hidden');
+    quickInput.value = '';
+    quickInput.setAttribute('aria-expanded', 'false');
+    quickInput.removeAttribute('aria-activedescendant');
+    quickResults.replaceChildren();
+    matches = [];
+    activeMatch = -1;
+    $('profileButton')?.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) $('profileButton')?.focus({ preventScroll: true });
+  }
+
+  function showProfileSearch(owner) {
+    hideMenu();
+    closeProfileSearch();
+    quickSearch.classList.remove('hidden');
+    const anchor = owner.getBoundingClientRect();
+    const above = anchor.top - 16;
+    const below = innerHeight - anchor.bottom - 16;
+    const up = above >= 94 || above >= below;
+    const available = up ? above : below;
+    const left = clamp(
+      anchor.left + (anchor.width - quickSearch.offsetWidth) / 2,
+      6,
+      innerWidth - quickSearch.offsetWidth - 6
+    );
+    quickSearch.classList.toggle('opens-up', up);
+    Object.assign(quickSearch.style, {
+      left: Math.round(left) + 'px',
+      top: up ? 'auto' : anchor.bottom + 10 + 'px',
+      bottom: up ? innerHeight - anchor.top + 10 + 'px' : 'auto',
+    });
+    quickSearch.style.setProperty('--result-space', Math.max(0, available - 52) + 'px');
+    quickSearch.style.setProperty('--arrow-x', anchor.left + anchor.width / 2 - left + 'px');
+    $('profileButton')?.setAttribute('aria-expanded', 'true');
+    quickInput.focus({ preventScroll: true });
+  }
+
+  function selectMatch(index) {
+    const buttons = quickResults.children;
+    buttons[activeMatch]?.setAttribute('aria-selected', 'false');
+    activeMatch = index;
+    const active = buttons[index];
+    if (!active) return;
+    active.setAttribute('aria-selected', 'true');
+    quickInput.setAttribute('aria-activedescendant', active.id);
+    active.scrollIntoView({ block: 'nearest' });
+  }
+
+  function launchMatch(index) {
+    const item = matches[index];
+    if (!item) return;
+    closeProfileSearch();
+    openItem(item);
+  }
+
+  quickInput.oninput = () => {
+    const q = quickInput.value.trim().toLowerCase();
+    matches = q ? config.items.filter((item) => matchesSearch(item, q)) : [];
+    activeMatch = -1;
+    quickInput.removeAttribute('aria-activedescendant');
+    quickInput.setAttribute('aria-expanded', String(!!q));
+    quickResults.replaceChildren();
+    if (!q) return;
+    if (!matches.length) {
+      quickResults.innerHTML = '<div class="profile-no-match" role="status">没有匹配的项目</div>';
+      return;
+    }
+    matches.forEach((item, index) => {
+      const row = document.createElement('button');
+      row.id = 'profileMatch' + index;
+      row.tabIndex = -1;
+      row.setAttribute('role', 'option');
+      row.title = item.name;
+      row.innerHTML = `<span class="match-icon">${iconFor(item)}</span><span class="match-name">${escapeHtml(item.name)}</span>${glyph('forward')}`;
+      row.onmousedown = (e) => e.preventDefault();
+      row.onclick = () => launchMatch(index);
+      quickResults.appendChild(row);
+    });
+    selectMatch(0);
+    loadIcons(quickResults);
+  };
+  quickInput.onkeydown = (e) => {
+    if (e.isComposing || !matches.length) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      launchMatch(activeMatch);
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      selectMatch((activeMatch + (e.key === 'ArrowUp' ? -1 : 1) + matches.length) % matches.length);
+    }
+  };
+  $('closeProfileSearch').onclick = () => closeProfileSearch(true);
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (!quickSearch.classList.contains('hidden') && !quickSearch.contains(e.target)) closeProfileSearch();
+    },
+    true
+  );
+  document.addEventListener('focusin', (e) => {
+    if (!quickSearch.classList.contains('hidden') && !quickSearch.contains(e.target)) closeProfileSearch();
+  });
+  window.addEventListener('blur', () => closeProfileSearch());
+  quickSearch.oncontextmenu = (e) => e.stopPropagation();
+
   function focusSearch() {
     hideMenu();
     if (explorer.visible()) explorer.minimize();
@@ -731,7 +847,7 @@
     debounceSave,
     fit(ratio) {
       const video = config.widgets.find((w) => w.type === 'video');
-      if (video.visible === false || video.collapsed || config.desktop.locked || cancelWidgetGesture) return;
+      if (video.visible === false || video.collapsed || cancelWidgetGesture) return;
       const next = desktopLayout.fitVideo(boxes, ratio, desktop.clientWidth, desktop.clientHeight);
       if (next !== boxes) saveBoxes(next, 'video');
     },
@@ -740,6 +856,7 @@
   let todoDraft = '';
   function renderWidgets() {
     cancelWidgetGesture?.();
+    closeProfileSearch();
     const search = config.widgets.find((w) => w.type === 'search');
     // A hidden search field must never leave the desktop silently filtered.
     if (searchQuery && (search.visible === false || search.collapsed)) {
@@ -1020,6 +1137,13 @@
       const w = config.widgets.find((w) => w.type === box.type);
       w.position = { x: box.x / width, y: box.y / height };
       if (box.type === resized || (!w.collapsed && $(box.type + 'Template'))) w.size = { w: box.w, h: box.h };
+      if (box.type === 'video') {
+        // A floating move or resize never needs a desktop reflow.
+        Object.assign(old, box);
+        setRect(widgets.querySelector('.video'), box);
+        debounceSave();
+        return;
+      }
     }
     // A smaller display can temporarily substitute responsive sizes. If a user
     // edits that layout, keep the previewed positions even after the next render.
@@ -1030,6 +1154,7 @@
     });
     if (mismatch) {
       for (const box of next) {
+        if (box.type === 'video') continue;
         const w = config.widgets.find((w) => w.type === box.type);
         w.position = { x: box.x / width, y: box.y / height };
         if (!w.collapsed && w.size) w.size = { w: box.w, h: box.h };
@@ -1039,6 +1164,11 @@
     debounceSave();
   }
   function showWidgetMenu(e, widget) {
+    if (widget.type === 'profile') {
+      e.preventDefault();
+      showProfileSearch(e.currentTarget);
+      return;
+    }
     if (widget.type !== 'search' && e.target.closest('textarea,input')) return;
     e.preventDefault();
     const size = (factor) => {
@@ -1057,7 +1187,10 @@
       );
     };
     const actions = [{ label: widget.collapsed ? '展开组件' : '收起组件', run: () => collapseWidget(widget) }];
-    if (!config.desktop.locked) {
+    if (widget.type === 'video' && !widget.collapsed) {
+      actions.push({ label: player.maximized() ? '还原窗口' : '最大化', run: player.toggleMaximize });
+    }
+    if (widget.type === 'video' ? !player.maximized() : !config.desktop.locked) {
       if (!widget.collapsed)
         actions.push({ label: '放大组件', run: () => size(1.2) }, { label: '缩小组件', run: () => size(0.8) });
       actions.push({
@@ -1083,6 +1216,8 @@
     const grip = el.querySelector('.widget-grip');
     const header = el.querySelector('.widget-header');
     const action = el.querySelector('.utility-handle');
+    const floating = widget.type === 'video';
+    const locked = () => (floating ? player.maximized() : config.desktop.locked);
     // A drag starting on a launcher must not also click it on release.
     let dragged = false;
     if (action) {
@@ -1102,12 +1237,7 @@
     function begin(e) {
       dragged = false;
       const sizing = e.currentTarget === grip;
-      if (
-        e.button !== 0 ||
-        !e.isPrimary ||
-        config.desktop.locked ||
-        (e.currentTarget === header && e.target.closest('button'))
-      )
+      if (e.button !== 0 || !e.isPrimary || locked() || (e.currentTarget === header && e.target.closest('button')))
         return;
       e.preventDefault();
       hideMenu();
@@ -1136,16 +1266,17 @@
       handle.onpointermove = (event) => {
         const dx = event.clientX - e.clientX,
           dy = event.clientY - e.clientY;
-        if (Math.abs(dx) + Math.abs(dy) < 3 && !preview.isConnected) return;
-        if (!preview.isConnected) {
+        if (Math.abs(dx) + Math.abs(dy) < 3 && !dragged) return;
+        if (!dragged) {
           dragged = true;
-          widgets.appendChild(preview);
+          if (!floating) widgets.appendChild(preview);
           el.classList.add('dragging');
         }
         next = sizing
           ? resizeWidget(boxes, widget.type, original.w + dx, original.h + dy, width, height)
           : moveWidget(boxes, widget.type, original.x + dx, original.y + dy, width, height);
         const target = next.find((b) => b.type === widget.type);
+        if (floating) return setRect(el, target);
         setRect(preview, target);
         preview.textContent = sizing ? target.w + ' × ' + target.h : '';
         if (sizing) showLayout(next);
@@ -1161,7 +1292,7 @@
     }
     header.onpointerdown = grip.onpointerdown = begin;
     grip.onkeydown = (e) => {
-      if (config.desktop.locked || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      if (locked() || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
       e.preventDefault();
       const b = boxes.find((b) => b.type === widget.type);
       const dx = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0;
@@ -1311,6 +1442,8 @@
     const name = config.settings.username || '用户';
     label.textContent = name;
     label.title = name;
+    $('profileButton').setAttribute('aria-label', name + '，个人名片，右键搜索桌面项目');
+    $('profileButton').title = name + ' · 单击更改用户名，右键搜索';
   }
 
   function rangeControl(id, label, min, max, value, step = 1) {
@@ -1440,7 +1573,7 @@
         <input type="checkbox" id="showLabels" ${d.showLabels ? 'checked' : ''} />
       </label>
       <label class="preference-row switch-row">
-        <span>锁定桌面布局<small>锁定后，拖动不会改变项目位置或组件大小。</small></span>
+        <span>锁定桌面布局<small>固定桌面项目和普通组件，视频小窗仍可移动和缩放。</small></span>
         <input type="checkbox" id="locked" ${d.locked ? 'checked' : ''} />
       </label>
     </div>`;
@@ -1671,10 +1804,13 @@
   document.addEventListener('keydown', (e) => {
     if (busy) return;
     if (e.key === 'Escape') {
+      if (e.isComposing) return;
+      if (!quickSearch.classList.contains('hidden')) return closeProfileSearch(true);
       if (cancelWidgetGesture) return cancelWidgetGesture();
       if (!menu.classList.contains('hidden')) hideMenu();
       else if (!modalLayer.classList.contains('hidden')) closeModal();
       else if (explorer.visible()) explorer.close();
+      else if (player.maximized()) player.toggleMaximize();
       else {
         clearSearch();
         $('searchInput')?.blur();
@@ -1712,6 +1848,7 @@
   let frame;
   window.addEventListener('resize', () => {
     cancelWidgetGesture?.();
+    closeProfileSearch();
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
       hideMenu();

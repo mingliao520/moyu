@@ -65,9 +65,7 @@ const desktopLayout = (() => {
       Object.keys(boxes).length ? Math.max(...Object.values(boxes).map((b) => b.y + b.h)) + gap : top;
     for (const row of footerRows) {
       const y = below();
-      const span = shown.has('video')
-        ? panelWidth
-        : Math.min(width - 144, Math.max(panelWidth, row.length * 150 + (row.length - 1) * gap));
+      const span = Math.min(width - 144, Math.max(panelWidth, row.length * 150 + (row.length - 1) * gap));
       const cell = Math.floor((span + gap) / row.length) - gap;
       row.forEach((type, i) => put(type, i * (cell + gap), y, cell, footer));
     }
@@ -91,12 +89,11 @@ const desktopLayout = (() => {
       x += actionSize + toolGap;
     }
     if (shown.has('video')) {
-      // A narrow desktop must keep the lower right shortcut slot usable.
-      const free = width - Math.max(0, ...Object.values(boxes).map((b) => b.x + b.w)) - spacing;
-      const w = Math.min(free, Math.round(clamp(((height * 0.74 - 84) * 9) / 16 + 22, 238, 354)));
-      const bottom = free < w + 144 ? 140 : margin;
-      const h = Math.min(height - bottom - margin, Math.round(((w - 22) * 16) / 9) + 84);
-      put('video', width - w, margin, w, h);
+      const w = Math.min(width, Math.round(clamp(((height * 0.74 - 84) * 9) / 16 + 22, 238, 354)));
+      const h = Math.min(height - margin * 2, Math.round(((w - 22) * 16) / 9) + 84);
+      // Leave the outermost icon column reachable when there is room.
+      const inset = Math.min(136, Math.max(0, width - panelWidth - w - spacing));
+      put('video', width - w - inset, margin, w, h);
     }
     return boxes;
   }
@@ -109,7 +106,7 @@ const desktopLayout = (() => {
     note: [176, 98],
     recent: [150, 66],
     system: [150, 66],
-    profile: [108, 44],
+    profile: [44, 44],
     search: [152, 44],
     add: [44, 44],
     settings: [44, 44],
@@ -216,27 +213,36 @@ const desktopLayout = (() => {
     // screen layout when temporarily switching to a smaller display.
     const pinned = (type) => visible.some((w) => w.type === type && (w.position || w.size || w.anchor));
     planned.sort((a, b) => Number(pinned(b.type)) - Number(pinned(a.type)));
-    const fitted = fitBoxes(planned, width, height);
-    if (fitted) return fitted;
-    // Prefer shrinking a new video window to resetting the user's existing layout.
-    const video = planned.find((b) => b.type === 'video');
-    if (video && !pinned('video')) {
-      const rest = planned.filter((b) => b !== video);
-      for (let step = 1; step <= 10; step++) {
-        const [minW, minH] = minimum.video;
-        const w = Math.round(video.w + ((minW - video.w) * step) / 10);
-        const h = Math.round(video.h + ((Math.min(video.h, minH) - video.h) * step) / 10);
-        const next = fitBoxes([...rest, { ...video, x: width - w, w, h }], width, height);
-        if (next) return next;
-      }
-    }
-    return visible.map((w) => ({
-      ...defaults[w.type],
-      ...(w.collapsed ? { h: 42 } : {}),
-    }));
+    // Floating windows have saved coordinates, but never occupy desktop cells.
+    return arrangeDesktop(
+      planned,
+      (tiles) =>
+        fitBoxes(tiles, width, height) ||
+        tiles.map((b) => ({
+          ...defaults[b.type],
+          ...(visible.find((w) => w.type === b.type).collapsed ? { h: 42 } : {}),
+        }))
+    );
+  }
+
+  function arrangeDesktop(boxes, arrange) {
+    const video = boxes.find((b) => b.type === 'video');
+    if (!video) return arrange(boxes);
+    const tiles = boxes.filter((b) => b !== video);
+    const next = arrange(tiles);
+    return [...next, video];
   }
 
   function moveWidget(boxes, type, x, y, width, height) {
+    if (type === 'video') {
+      const box = boxes.find((b) => b.type === type);
+      const edge = (n, limit) => (n < magnets ? 0 : n > limit - magnets ? limit : Math.round(n));
+      return boxes.map((b) => (b === box ? { ...b, x: edge(x, width - b.w), y: edge(y, height - b.h) } : b));
+    }
+    return arrangeDesktop(boxes, (tiles) => moveTile(tiles, type, x, y, width, height));
+  }
+
+  function moveTile(boxes, type, x, y, width, height) {
     const box = boxes.find((b) => b.type === type);
     const rest = boxes.filter((b) => b !== box);
     const snapped = placeBox({ ...box, x, y }, rest, width, height, true);
@@ -263,10 +269,19 @@ const desktopLayout = (() => {
 
   function resizeWidget(boxes, type, w, h, width, height, allowReposition = false) {
     const current = boxes.find((b) => b.type === type);
-    const rest = boxes.filter((b) => b !== current);
     const [minW, minH] = minimum[type];
     const targetW = clamp(Math.round(w), minW, allowReposition ? width : width - current.x);
     const targetH = clamp(Math.round(h), minH, allowReposition ? height : height - current.y);
+    if (type === 'video') {
+      const x = Math.min(current.x, width - targetW);
+      const y = Math.min(current.y, height - targetH);
+      return boxes.map((b) => (b === current ? { ...current, x, y, w: targetW, h: targetH } : b));
+    }
+    return arrangeDesktop(boxes, (tiles) => resizeTile(tiles, current, targetW, targetH, width, height));
+  }
+
+  function resizeTile(boxes, current, targetW, targetH, width, height) {
+    const rest = boxes.filter((b) => b !== current);
     // Grow towards the pointer. When the requested size cannot fit, use the
     // nearest smaller step instead of discarding the whole resize gesture.
     for (let i = 0; i < 16; i++) {
@@ -289,23 +304,17 @@ const desktopLayout = (() => {
   function fitVideo(boxes, ratio, width, height) {
     const current = boxes.find((b) => b.type === 'video');
     if (!current || current.h <= 84 || !Number.isFinite(ratio) || ratio <= 0) return boxes;
-    const rest = boxes.filter((b) => b !== current);
     const area = (current.w - 22) * (current.h - 84);
     const max = Math.min(width - 22, (height - 84) * ratio);
     const min = Math.max(minimum.video[0] - 22, (minimum.video[1] - 84) * ratio);
-    const preferred = Math.min(max, Math.max(min, Math.sqrt(area * ratio)));
-    for (let step = 0; step <= 12 && preferred >= min; step++) {
-      const inner = preferred - ((preferred - min) * step) / 12;
-      const w = Math.round(inner) + 22,
-        h = Math.round(inner / ratio) + 84;
-      const x = current.x + ((current.w - w) * current.x) / Math.max(1, width - current.w);
-      const y = current.y + ((current.h - h) * current.y) / Math.max(1, height - current.h);
-      const box = placeBox({ type: 'video', x, y, w, h }, rest, width, height);
-      if (!box) continue;
-      const next = [...rest, box];
-      if (itemLayout([], { iconSize: 110, showLabels: true }, width, height, next)) return next;
-    }
-    return boxes;
+    if (max < min) return boxes;
+    const inner = clamp(Math.sqrt(area * ratio), min, max);
+    const w = Math.round(inner) + 22;
+    const h = Math.round(inner / ratio) + 84;
+    // Preserve the relative position, including windows snapped to an edge.
+    const x = Math.round((current.x * (width - w)) / Math.max(1, width - current.w));
+    const y = Math.round((current.y * (height - h)) / Math.max(1, height - current.h));
+    return boxes.map((b) => (b === current ? { ...b, x, y, w, h } : b));
   }
 
   function iconDimensions(settings) {
@@ -315,6 +324,7 @@ const desktopLayout = (() => {
     return { size, w, h };
   }
   function itemLayout(items, settings, width, height, widgets) {
+    widgets = widgets.filter((b) => b.type !== 'video');
     const { size, w, h } = iconDimensions(settings);
     const slots = [];
     // Distribute rounding remainders between cells, keeping all four edges usable.

@@ -174,10 +174,10 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 .widget:is(:hover,:focus-within) .widget-grip { opacity: .9; }
 .widget.collapsed { border-radius: 14px; }
 .widget.collapsed :is(.widget-body,.widget-tools,.widget-grip), .widget.collapsed::after,
-.widget.collapsed::before, .widgets.locked .widget-grip { display: none; }
+.widget.collapsed::before, .widgets.locked .widget:not(.video) .widget-grip { display: none; }
 .widget.collapsed .widget-header { height: 100%; padding: 0 10px; }
 .widget.collapsed .widget-title { font-size: 13px; gap: 6px; }
-.widgets.locked .widget-header { cursor: default; }
+.widgets.locked .widget:not(.video) .widget-header { cursor: default; }
 .widget-title { min-width: 0; }
 .widget-title span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .widget.date { --accent: #ffb3a9; }
@@ -252,7 +252,12 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 .search-bar #clearSearch { height: 26px; width: 26px; font-size: 17px; }
 .symbol-profile, .symbol-settings, .symbol-search { color: #b1d8ff; background: #74b5f624; }
 @container (max-width: 210px) { .search-bar kbd { display: none; } }
-@container (max-width: 120px) { .brand-sub { display: none; } }
+/* The profile card can shrink to one launcher-sized avatar. */
+@container (max-width: 108px) {
+  .brand { justify-content: center; padding: 0; }
+  .brand .brand-info { display: none; }
+  .brand-mark { width: min(84px, 78cqw, 78cqh); }
+}
 @container (max-width: 90px) {
   .utility.collapsed .widget-header { justify-content: center; padding: 0; }
   .utility.collapsed :is(.widget-title,.widget-hide) { display: none; }
@@ -272,3 +277,31 @@ input, textarea, select { outline: 0; border: 0; background: none; }
   .widget-card button { padding: 5px 8px; }
   .widget-symbol { width: 27px; height: 27px; font-size: 17px; border-radius: 8px; }
 }
+
+/* The input stays next to the profile as the results grow away from it. */
+.profile-search {
+  position: fixed; z-index: 105; display: flex; flex-direction: column; width: min(304px, calc(100vw - 12px));
+  color: #f5f6ff; background: #141932ed; border: 1px solid #cdd2ff5c; border-radius: 15px;
+  backdrop-filter: blur(24px) saturate(140%); box-shadow: 0 10px 40px #02051f66, inset 0 1px #fff1;
+}
+.profile-search.opens-up { flex-direction: column-reverse; }
+.profile-search::after {
+  content: ''; position: absolute; left: clamp(16px, var(--arrow-x), calc(100% - 16px)); top: -6px; width: 10px; height: 10px;
+  background: #161b35; border-top: 1px solid #cdd2ff5c; border-left: 1px solid #cdd2ff5c; transform: translateX(-50%) rotate(45deg);
+}
+.profile-search.opens-up::after { top: auto; bottom: -6px; transform: translateX(-50%) rotate(225deg); }
+.profile-search-bar { display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 10px 0 13px; }
+.profile-search-bar > span { font-size: 18px; color: #cbc6ff; }
+.profile-search-bar input { flex: 1; height: 100%; padding: 0; }
+.profile-search-bar button { padding: 2px 7px; font-size: 11px; border-radius: 6px; background: #fff1; color: #d6d9ee; }
+.profile-search-bar button:hover { background: #ffffff29; }
+.profile-results { overflow: auto; max-height: min(230px,var(--result-space)); overscroll-behavior: contain; }
+.profile-results:not(:empty) { padding: 5px; border-top: 1px solid #ffffff20; }
+.opens-up .profile-results:not(:empty) { border-top: 0; border-bottom: 1px solid #ffffff20; }
+.profile-results button { width: 100%; padding: 8px; gap: 10px; border-radius: 9px; text-align: left; }
+.profile-results button[aria-selected="true"] { background: #a49fff38; }
+.profile-results button:hover { background: #ffffff25; }
+.match-icon { flex: none; display: grid; place-items: center; width: 24px; height: 24px; font-size: 20px; color: #b4baff; }
+.match-icon :is(img,.folder-art) { width: 23px; height: 23px; object-fit: contain; }
+.match-name { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.profile-no-match { color: var(--muted); font-size: 13px; padding: 10px; text-align: center; }

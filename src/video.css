@@ -65,3 +65,12 @@
   .video .widget-header { gap: 2px; padding: 0 8px; }
   .video-link input { font-size: 12px; padding-left: 3px; }
 }
+
+/* Above desktop icons and widgets, below the folder browser, menus and dialogs. */
+.widget.video { z-index: 20; box-shadow: 0 18px 54px #03072082, 0 3px 12px #03072060, inset 0 1px #ffffff18; }
+.widget.video.dragging { opacity: 1; }
+.video.collapsed .video-maximize, .video.video-maximized .widget-grip { display: none; }
+.widget.video.video-maximized { inset: 0 !important; width: 100% !important; height: 100% !important; border-radius: 0; }
+.video-maximized .widget-header { cursor: default; }
+.video .widget-controls button { border-radius: 6px; }
+.video .video-maximize .glyph { font-size: 14px; }

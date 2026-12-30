@@ -80,8 +80,36 @@ async function run(win) {
   win.setContentSize(1366, 768);
   await until('desktop', () => run('!!document.querySelector("#settingsButton") && innerWidth === 1366'));
   assert.equal(await run('!!document.querySelector(".widget.video")'), false);
+  const desktopRects = () =>
+    run(`Array.from(document.querySelectorAll('.widget:not(.video),.desktop-item'),el=>{
+    const {x,y,width,height}=el.getBoundingClientRect();
+    return [x,y,width,height];
+  })`);
+  const originalDesktop = await desktopRects();
   await add();
   assert.equal(view(), undefined);
+  const dragVideo = async (x, y) => {
+    const start = await run(
+      `(()=>{const {left,top}=document.querySelector('.video').getBoundingClientRect();return {x:left+40,y:top+18}})()`
+    );
+    wc.sendInputEvent({ type: 'mouseMove', ...start });
+    wc.sendInputEvent({
+      type: 'mouseDown',
+      button: 'left',
+      modifiers: ['leftButtonDown'],
+      ...start,
+      clickCount: 1,
+    });
+    await sleep();
+    wc.sendInputEvent({ type: 'mouseMove', button: 'left', modifiers: ['leftButtonDown'], x: x + 40, y: y + 18 });
+    await sleep();
+    wc.sendInputEvent({ type: 'mouseUp', button: 'left', x: x + 40, y: y + 18, clickCount: 1 });
+    await sleep();
+  };
+  await dragVideo(64, 70);
+  assert.equal(await run("document.querySelector('.video').offsetLeft"), 64);
+  assert.equal(await run("!!document.elementFromPoint(100,130).closest('.video')"), true);
+  assert.deepEqual(await desktopRects(), originalDesktop);
   await click('.video-link button');
   assert.equal(view(), undefined);
   await run(`document.querySelector('.video-link input').value='分享视频 https://v.douyin.com/test/ 复制链接'`);
@@ -95,6 +123,28 @@ async function run(win) {
   await measure('portrait', 9 / 16);
   await inPage('resize(640,360)');
   await measure('landscape', 16 / 9);
+  await dragVideo(120, 330);
+  await until('live player over widgets', () => view().getVisible() && view().getBounds().x === 131);
+  const beforeMax = await rect();
+  await run(
+    `document.querySelector('#profileButton').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));true`
+  );
+  await run(
+    `document.querySelector('#profileQuery').value='test';document.querySelector('#profileQuery').dispatchEvent(new Event('input'));true`
+  );
+  await until('profile search stays above video', () => !view().getVisible());
+  await click('#closeProfileSearch');
+  await until('search closed', () => view().getVisible());
+  assert.deepEqual(await desktopRects(), originalDesktop);
+  await click('.video-maximize');
+  await until('maximize', () => view().getBounds().width === 1366 - 22);
+  assert.deepEqual(await desktopRects(), originalDesktop);
+  await run(
+    `document.querySelector('.video .widget-header').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));true`
+  );
+  await until('restore', () => view().getBounds().width === beforeMax.width);
+  assert.deepEqual(await rect(), beforeMax);
+  assert.deepEqual(view().getBounds(), beforeMax);
   await click('[data-video="page"]');
   await until('original site', async () => !(await fitted()));
   assert.equal(await inPage('getComputedStyle(document.querySelector("video")).objectFit'), 'cover');
@@ -158,7 +208,7 @@ async function run(win) {
   const data = JSON.parse(fs.readFileSync(path.join(dir, 'desktop-config.json')));
   assert.ok(data.widgets.some((w) => w.type === 'video' && w.visible && w.autoFit === true && w.size));
   assert.ok(!JSON.stringify(data).includes('douyin.com'));
-  console.log('PASS video widget lifecycle, controls, native bounds and sandbox');
+  console.log('PASS video floating drag, maximize and restore, lifecycle, controls, native bounds and sandbox');
 }
 
 app.once('browser-window-created', (_e, win) => {

@@ -26,11 +26,21 @@
     </aside>
     <section id="explorer" class="explorer hidden" role="dialog" aria-label="收纳文件夹"></section>
     <div id="contextMenu" class="context-menu hidden"></div>
+    <div id="profileSearch" class="profile-search hidden" role="search" aria-label="名片快捷搜索">
+      <div class="profile-search-bar">
+        <span data-glyph="search"></span>
+        <input id="profileQuery" type="text" role="combobox" aria-label="搜索桌面项目"
+               aria-expanded="false" aria-autocomplete="list" aria-controls="profileResults"
+               placeholder="搜索桌面项目" autocomplete="off" spellcheck="false" />
+        <button id="closeProfileSearch" aria-label="关闭搜索" title="关闭搜索 (Esc)">Esc</button>
+      </div>
+      <div id="profileResults" role="listbox" class="profile-results" aria-label="搜索结果"></div>
+    </div>
   </main>
   <div id="modalLayer" class="modal-layer hidden"></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <template id="profileTemplate">
-    <button id="profileButton" class="utility-handle brand" title="更改用户名，拖动可移动名片">
+    <button id="profileButton" class="utility-handle brand" aria-controls="profileSearch" aria-expanded="false" title="单击更改用户名，右键搜索，拖动移动名片">
         <span class="brand-mark"><svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
           <path fill-rule="evenodd" d="M8.6 16C14 7 23 7.3 29 16c-6 8.7-15 9-20.4 0Zm12.9-2.7a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2ZM3.8 9.7 10 16l-6.2 6.3c-.7.7-1.7.2-1.5-.8L3.5 16l-1.2-5.5c-.2-1 .8-1.5 1.5-.8Z"/>
           <circle cx="25" cy="6.5" r="1.8"/><circle cx="30" cy="3" r="1"/>
