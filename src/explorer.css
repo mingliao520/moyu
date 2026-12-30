@@ -1,0 +1,80 @@
+/* Collection window: a fixed navigation area and a single scrolling file pane. */
+.explorer {
+  --line: #ffffff18;
+  --columns: minmax(0,1.25fr) minmax(90px,.5fr) minmax(0,1fr);
+  position: absolute; z-index: 50; display: flex; flex-direction: column;
+  width: min(960px, calc(100% - 44px)); height: min(625px, calc(100% - 64px));
+  left: max(22px,calc(50% - 480px)); top: max(32px,calc(50% - 313px));
+  font-size: 13px; color: #f0f3f8; background: #20232b;
+  border: 1px solid #72798e; border-radius: 11px; overflow: hidden;
+  box-shadow: 0 24px 90px #0009, 0 2px 8px #03071b70;
+}
+.explorer.maximized { inset: 0 !important; width: 100%; height: 100%; border-radius: 0; }
+.explorer button { border-radius: 5px; color: inherit; }
+.explorer button:not(:disabled):hover, .explorer button[aria-pressed="true"] { background: #ffffff14; }
+.explorer button:focus-visible { outline-color: #8cc9ff; }
+.explorer .glyph, #restoreExplorer .glyph { font-size: 17px; }
+.folder-art { width: 19px; height: 18px; flex: none; }
+.explorer-caption, .explorer-nav, .explorer-tab, .explorer-actions, .address, .folder-search, #folderCrumb, .entry-title { display: flex; align-items: center; }
+.explorer-caption { height: 44px; background: #181c26; padding-left: 9px; touch-action: none; }
+.explorer-tab { align-self: flex-end; width: 228px; background: #2b303b; padding: 0 15px; gap: 9px; height: 37px; border-radius: 8px 8px 0 0; margin-right: auto; }
+.explorer-caption button { width: 46px; height: 100%; border-radius: 0; }
+.explorer-caption button .glyph { font-size: 15px; }
+#folderClose:hover { background: #c82938; }
+.explorer-nav { background: #2b303b; padding: 9px 12px 11px; gap: 3px; }
+.explorer-nav>button { width: 33px; height: 32px; }
+.address, .folder-search { padding: 0 12px; height: 35px; gap: 8px; background: #3a404d; border: 1px solid #ffffff08; border-bottom-color: #ffffff21; border-radius: 6px; }
+.address { margin: 0 6px; min-width: 0; flex: 1; }
+.address .glyph { color: #a2ccff; }
+#folderHome { padding: 4px 6px; }
+#folderCrumb { min-width: 0; gap: 7px; }
+#folderCrumb .glyph { font-size: 14px; color: #bfc7d8; }
+.folder-search { width: 29%; color: #dbe3f2; }
+.folder-search:focus-within { border-bottom-color: #7ebfff; }
+.folder-search .glyph { font-size: 15px; }
+.folder-search input { width: 100%; }
+.explorer-actions { height: 49px; padding: 0 12px; gap: 5px; border-bottom: 1px solid var(--line); }
+.explorer-actions button { height: 32px; padding: 0 10px; }
+.explorer-actions button .glyph { color: #99cbff; }
+.explorer-actions .spacer { flex: 1; }
+.explorer-content { display: flex; flex: 1; min-height: 0; }
+#folderSide { width: clamp(151px,19vw,205px); background: #222731; padding: 10px 7px; border-right: 1px solid var(--line); overflow: auto; }
+#folderSide button { display: flex; width: 100%; justify-content: flex-start; height: 35px; padding: 0 13px; gap: 10px; position: relative; margin-bottom: 2px; }
+#folderSide button.active { background: #ffffff13; }
+#folderSide button.active::before { position: absolute; content: ''; left: 0; height: 17px; width: 3px; background: #8bcbff; border-radius: 3px; }
+#folderSide .glyph { color: #98caff; }
+.side-label { font-size: 12px; color: #a1aec2; border-top: 1px solid var(--line); margin: 9px 6px 4px; padding: 14px 7px 4px; }
+.explorer-main { background: #1c2028; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.folder-columns, .explorer .folder-entry { display: grid; grid-template-columns: var(--columns); gap: 0; align-items: center; justify-content: start; text-align: left; }
+.folder-columns { color: #bdc7d7; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.folder-columns button, .folder-columns span { padding: 5px 12px; justify-content: flex-start; }
+.folder-columns>*+* { border-left: 1px solid var(--line); }
+#folderFiles { flex: 1; min-height: 0; overflow: auto; padding: 5px 8px; outline: none; }
+.explorer .folder-entry { min-width: 0; width: 100%; height: 38px; font-size: 13px; }
+.folder-entry>span { padding: 0 12px; }
+.explorer :is(#explorerTitle, #folderCrumb span, #folderSide span, .folder-entry>span, .entry-title>span:last-child, #folderStatus) {
+  text-overflow: ellipsis; overflow: hidden; white-space: nowrap; min-width: 0;
+}
+.folder-entry>span:not(:first-child) { color: #aebbd1; }
+.entry-title { gap: 9px; }
+.entry-icon { width: 21px; height: 21px; flex: none; display: grid; place-items: center; color: #97caff; }
+.entry-icon :is(img,.native-icon,.folder-art,.glyph) { width: 100%; height: 100%; object-fit: contain; }
+.explorer .folder-entry.selected, .explorer .folder-entry.selected:hover { background: #365275; box-shadow: inset 0 0 0 1px #83bdff40; }
+.explorer.icons .folder-columns, .explorer.icons .folder-entry>span:not(:first-child) { display: none; }
+.explorer.icons #folderFiles { display: grid; gap: 4px; align-content: start; grid-template-columns: repeat(auto-fill,minmax(112px, 1fr)); }
+.explorer.icons .folder-entry { display: flex; height: 108px; justify-content: center; text-align: center; }
+.explorer.icons .entry-title { flex-direction: column; width: 100%; padding: 0 6px; }
+.explorer.icons .entry-title>span:last-child { max-width: 100%; }
+.explorer.icons .entry-icon { width: 52px; height: 52px; }
+.folder-empty { grid-column: 1/-1; display: flex; flex-direction: column; align-items: center; gap: 9px; color: #a9b5c9; padding: 56px 14px; }
+.folder-empty .folder-art { width: 58px; height: 52px; }
+.folder-empty strong { font-weight: 500; font-size: 16px; color: #f4f6ff; }
+#folderStatus { height: 32px; line-height: 32px; border-top: 1px solid var(--line); color: #c4ccdb; padding: 0 17px; font-size: 12px; }
+#restoreExplorer { color: #ffd172; }
+#restoreExplorer:not(.hidden) ~ .search-bar { width: clamp(145px,14vw,240px); }
+.item-icon:is([data-kind="directory"], [data-kind="folder"]) { background: transparent; box-shadow: none; filter: drop-shadow(0 3px 5px #080d2e40); }
+.item-icon .folder-art { width: 100%; height: 100%; }
+.dock-item .folder-art { width: 78%; height: 78%; }
+.recent-row .folder-art { height: 1.3em; }
+
+#explorerIcon { display: flex; }

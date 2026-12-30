@@ -11,8 +11,8 @@ const defaultConfig = {
   dock: { visible: true, position: 'bottom', height: 68, opacity: 0.86, radius: 20, blur: 22, color: '#111827', pinned: [] },
   desktop: { mode: 'desktop', layout: 'grid', iconSize: 74, showLabels: true, locked: false, page: 0, pages: 1 },
   background: { type: 'twilight', color: '#111827', color2: '#312e81', image: '', fit: 'cover', blur: 0, opacity: 1, overlay: 0.12, themeName: '暮色山湖' },
-  widgets: ['clock', 'todo', 'note', 'calendar', 'recent', 'system'].map(type => ({
-    id: type, type, visible: type !== 'system', opacity: .86
+  widgets: ['clock', 'todo', 'note', 'calendar', 'recent', 'system', 'date'].map(type => ({
+    id: type, type, visible: !['date', 'system'].includes(type), opacity: .86
   })),
   todos: [],
   note: '',

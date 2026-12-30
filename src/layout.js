@@ -14,8 +14,7 @@ const desktopLayout = (() => {
     recent: [580, 215],
     system: [850, 26],
   };
-  function widgetLayout(entries, width, height, mode = 'desktop') {
-    const visible = entries.filter((w) => w.visible !== false && legacy[w.type]);
+  function defaultBoxes(visible, width, height, mode) {
     const gap = Math.round(clamp(Math.min(width / 77, height / 40), 9, 20));
     const col = Math.floor(clamp(width * (mode === 'workbench' ? 0.29 : 0.227), 218, 374));
     const panelWidth = Math.min(2 * col + gap, width - 144);
@@ -25,7 +24,7 @@ const desktopLayout = (() => {
     const rows = [
       ['clock', 'todo'],
       ['calendar', 'note'],
-      ['recent', 'system'],
+      ['recent', 'system', 'date'],
     ].map((group) => group.filter((t) => visible.some((w) => w.type === t)));
     const footer = rows[2].length ? Math.round(clamp(innerHeight * 0.153, 66, 114)) : 0;
     const main = innerHeight - (footer ? footer + gap : 0);
@@ -46,34 +45,177 @@ const desktopLayout = (() => {
     }
     const bottom = Math.max(top, ...Object.values(boxes).map((b) => b.y + b.h));
     const footerY = bottom > top ? bottom + gap : top;
-    rows[2].forEach((type, i) =>
-      put(type, i * (half + gap), footerY, rows[2].length === 2 ? half : panelWidth, footer)
+    const footerWidth = Math.min(
+      width - 144,
+      Math.max(panelWidth, 150 * rows[2].length + (rows[2].length - 1) * gap)
     );
+    const cell = Math.floor((footerWidth + gap) / Math.max(1, rows[2].length)) - gap;
+    rows[2].forEach((type, i) => put(type, i * (cell + gap), footerY, cell, footer));
+    return boxes;
+  }
 
-    // Preserve custom positions whenever they fit. Never overwrite saved anchors on resize.
-    const placed = Object.values(boxes);
-    for (const widget of visible) {
-      const box = boxes[widget.type];
-      let { anchor } = widget;
-      const [x, y] = legacy[widget.type];
-      if (
-        !anchor &&
-        Number.isFinite(widget.x) &&
-        Number.isFinite(widget.y) &&
-        (widget.x !== x || widget.y !== y)
-      ) {
-        anchor = { x: (widget.x - 28) / (width - box.w), y: (widget.y - 76) / (height - box.h) };
+  const minimum = {
+    clock: [176, 90],
+    date: [154, 66],
+    calendar: [212, 150],
+    todo: [178, 130],
+    note: [176, 98],
+    recent: [150, 66],
+    system: [150, 66],
+  };
+  const spacing = 8;
+  const magnets = 12;
+  // Candidate positions include the projection of the pointer, the screen limits and
+  // every neighbouring edge. The nearest legal position can lie between grid lines.
+  function placeBox(box, others, width, height, snap = false) {
+    const choices = (axis, size, limit) => {
+      const max = limit - box[size];
+      const edges = [0, max];
+      for (const b of others) {
+        edges.push(
+          b[axis],
+          b[axis] + b[size] - box[size],
+          b[axis] - box[size] - spacing,
+          b[axis] + b[size] + spacing
+        );
       }
-      if (!anchor || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) continue;
-      const target = {
-        ...box,
-        x: Math.round(clamp(anchor.x, 0, 1) * (width - box.w)),
-        y: Math.round(clamp(anchor.y, 0, 1) * (height - box.h)),
-      };
-      if (!placed.some((b) => b !== box && intersects(b, target, 6))) Object.assign(box, target);
+      const raw = clamp(Math.round(box[axis]), 0, max);
+      const candidates = Array.from(new Set(edges.filter((x) => x >= 0 && x <= max)));
+      let preferred = raw;
+      if (snap) {
+        const near = candidates.filter((x) => Math.abs(x - raw) <= magnets);
+        near.sort((a, b) => Math.abs(a - raw) - Math.abs(b - raw));
+        preferred = near[0] ?? clamp(Math.round(raw / 8) * 8, 0, max);
+      }
+      return { preferred, values: [preferred, raw, ...candidates] };
+    };
+    if (box.w > width || box.h > height) return null;
+    const xs = choices('x', 'w', width),
+      ys = choices('y', 'h', height);
+    let best = null,
+      score = Infinity;
+    for (const x of xs.values)
+      for (const y of ys.values) {
+        const distance = (x - xs.preferred) ** 2 + (y - ys.preferred) ** 2;
+        if (distance >= score) continue;
+        const candidate = { ...box, x, y };
+        if (others.some((b) => intersects(candidate, b, spacing))) continue;
+        if (!distance) return candidate;
+        best = candidate;
+        score = distance;
+      }
+    return best;
+  }
+
+  function fitBoxes(requested, width, height) {
+    const placed = [],
+      displaced = [];
+    for (const b of requested) {
+      if (b.x < 0 || b.y < 0 || b.x + b.w > width || b.y + b.h > height) return null;
+      if (placed.some((p) => intersects(p, b, spacing))) displaced.push(b);
+      else placed.push(b);
     }
+    for (const b of displaced) {
+      const free = placeBox(b, placed, width, height);
+      if (!free) return null;
+      placed.push(free);
+    }
+    // Keep at least one shortcut accessible, even at maximum icon scale.
+    if (!itemLayout([], { iconSize: 110, showLabels: true }, width, height, placed)) return null;
     return placed;
   }
+
+  function widgetLayout(entries, width, height, mode = 'desktop') {
+    const visible = entries.filter((w) => w.visible !== false && Object.hasOwn(minimum, w.type));
+    const defaults = defaultBoxes(visible, width, height, mode);
+    const planned = visible.map((widget) => {
+      const box = { ...defaults[widget.type] };
+      const [minW, minH] = minimum[widget.type];
+      if (Number.isFinite(widget.size?.w) && Number.isFinite(widget.size?.h)) {
+        box.w = clamp(Math.round(widget.size.w), minW, width);
+        box.h = clamp(Math.round(widget.size.h), minH, height);
+      }
+      const anchor = widget.anchor;
+      if (Number.isFinite(widget.position?.x) && Number.isFinite(widget.position?.y)) {
+        box.x = Math.round(width * widget.position.x);
+        box.y = Math.round(height * widget.position.y);
+      } else if (Number.isFinite(anchor?.x) && Number.isFinite(anchor?.y)) {
+        box.x = Math.round(anchor.x * (width - box.w));
+        box.y = Math.round(anchor.y * (height - box.h));
+      } else if (
+        legacy[widget.type] &&
+        Number.isFinite(widget.x) &&
+        Number.isFinite(widget.y) &&
+        (widget.x !== legacy[widget.type][0] || widget.y !== legacy[widget.type][1])
+      ) {
+        box.x = Math.round(widget.x - 28);
+        box.y = Math.round(widget.y - 76);
+      }
+      if (widget.collapsed) box.h = 42;
+      box.x = clamp(box.x, 0, width - box.w);
+      box.y = clamp(box.y, 0, height - box.h);
+      return box;
+    });
+    // User anchors take precedence over responsive defaults. Never erase a large
+    // screen layout when temporarily switching to a smaller display.
+    const pinned = (type) => visible.some((w) => w.type === type && (w.position || w.size || w.anchor));
+    planned.sort((a, b) => Number(pinned(b.type)) - Number(pinned(a.type)));
+    return (
+      fitBoxes(planned, width, height) ||
+      visible.map((w) => ({
+        ...defaults[w.type],
+        ...(w.collapsed ? { h: 42 } : {}),
+      }))
+    );
+  }
+
+  function moveWidget(boxes, type, x, y, width, height) {
+    const box = boxes.find((b) => b.type === type);
+    const rest = boxes.filter((b) => b !== box);
+    const snapped = placeBox({ ...box, x, y }, rest, width, height, true);
+    if (!snapped) return boxes;
+    // Dropping onto the middle of a neighbour can exchange two occupied slots.
+    const hit = rest.find(
+      (b) =>
+        Math.abs(x + box.w / 2 - b.x - b.w / 2) < b.w * 0.3 && Math.abs(y + box.h / 2 - b.y - b.h / 2) < b.h * 0.3
+    );
+    if (hit) {
+      const swap = fitBoxes(
+        [
+          { ...box, x: clamp(hit.x, 0, width - box.w), y: clamp(hit.y, 0, height - box.h) },
+          { ...hit, x: clamp(box.x, 0, width - hit.w), y: clamp(box.y, 0, height - hit.h) },
+          ...rest.filter((b) => b !== hit),
+        ],
+        width,
+        height
+      );
+      if (swap && swap[1].type === hit.type) return swap;
+    }
+    return fitBoxes([snapped, ...rest], width, height) || boxes;
+  }
+
+  function resizeWidget(boxes, type, w, h, width, height, allowReposition = false) {
+    const current = boxes.find((b) => b.type === type);
+    const rest = boxes.filter((b) => b !== current);
+    const [minW, minH] = minimum[type];
+    const targetW = clamp(Math.round(w), minW, allowReposition ? width : width - current.x);
+    const targetH = clamp(Math.round(h), minH, allowReposition ? height : height - current.y);
+    // Grow towards the pointer. When the requested size cannot fit, use the
+    // nearest smaller step instead of discarding the whole resize gesture.
+    for (let i = 0; i < 16; i++) {
+      const next = {
+        ...current,
+        w: Math.round(targetW + ((current.w - targetW) * i) / 16),
+        h: Math.round(targetH + ((current.h - targetH) * i) / 16),
+      };
+      next.x = Math.min(next.x, width - next.w);
+      next.y = Math.min(next.y, height - next.h);
+      const fitted = fitBoxes([next, ...rest], width, height);
+      if (fitted) return fitted;
+    }
+    return boxes;
+  }
+
   function itemLayout(items, settings, width, height, widgets) {
     const size = Math.round(clamp(Number(settings.iconSize) || 74, 50, 110) * 0.78);
     const w = Math.max(96, size + 32);
@@ -119,6 +261,6 @@ const desktopLayout = (() => {
     }
     return { size, pages };
   }
-  return { clamp, intersects, widgetLayout, itemLayout };
+  return { clamp, intersects, widgetLayout, itemLayout, moveWidget, resizeWidget, minimum };
 })();
 if (typeof module !== 'undefined') module.exports = desktopLayout;

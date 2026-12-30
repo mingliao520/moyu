@@ -8,6 +8,15 @@ const glyph = (() => {
     settings:
       'M10 2.5h4l.6 2.3 1.9 1.1 2.3-.6 2 3.4-1.7 1.8v3l1.7 1.8-2 3.4-2.3-.6-1.9 1.1-.6 2.3h-4l-.6-2.3-1.9-1.1-2.3.6-2-3.4 1.7-1.8v-3L3.2 8.7l2-3.4 2.3.6 1.9-1.1ZM15.3 12a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 1 1 6.6 0Z',
     power: 'M12 2v9M6.5 5.4a9 9 0 1 0 11 0',
+    down: 'm6 9 6 6 6-6',
+    clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l4 2',
+    date: 'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM7 3v4m10-4v4M3 10h18m-11 4 2-1v5',
+    up: 'M12 20V4m-7 7 7-7 7 7',
+    back: 'M20 12H4m7-7-7 7 7 7',
+    forward: 'M4 12h16m-7-7 7 7-7 7',
+    list: 'M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5',
+    expand: 'M5 5h14v14H5z',
+    restore: 'M4 8h12v12H4zM8 8V4h12v12h-4',
     left: 'm14.5 6-6 6 6 6',
     right: 'm9.5 6 6 6-6 6',
     recent: 'M3.5 10a8.6 8.6 0 1 1 .7 6M3 5v5h5m4-3v5l3 2',
@@ -32,3 +41,15 @@ const glyph = (() => {
     (paths[name] || paths.file) +
     '"/></svg>';
 })();
+
+const folderIcon =
+  '<svg class="folder-art" aria-hidden="true" viewBox="0 0 32 28"><path fill="#ee9c23" d="M1 5q0-3 3-3h9l4 4h11q3 0 3 3v14q0 3-3 3H4q-3 0-3-3Z"/><path fill="#fff4d4" d="M3 8h26v11H3Z"/><path fill="#ffcf59" d="M1 11h30v12q0 3-3 3H4q-3 0-3-3Z"/></svg>';
+
+function collectionIcon(folder) {
+  const color = folder?.color;
+  if (typeof color !== 'string' || !/^#[a-f0-9]{6}$/i.test(color)) return folderIcon;
+  return folderIcon.replace(
+    '</svg>',
+    '<circle cx="25" cy="20" r="3.6" stroke="#ffffff" stroke-width=".8" fill="' + color + '"/></svg>'
+  );
+}

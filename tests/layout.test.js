@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { widgetLayout, itemLayout, intersects } = require('../src/layout');
+const { widgetLayout, itemLayout, intersects, moveWidget, resizeWidget, minimum } = require('../src/layout');
 
-const widgets = ['clock', 'calendar', 'todo', 'note', 'recent', 'system'].map((type) => ({ type }));
+const widgets = ['clock', 'calendar', 'todo', 'note', 'recent', 'system', 'date'].map((type) => ({ type }));
 function assertVisible(boxes, width, height) {
   for (const [i, box] of boxes.entries()) {
     assert.ok(box.w > 0 && box.h > 0 && box.x >= 0 && box.y >= 0);
@@ -19,7 +19,7 @@ test('all visibility combinations fit inside the area left by a side or bottom D
     [1920, 990],
     [3300, 1200],
   ]) {
-    for (let mask = 0; mask < 64; mask++) {
+    for (let mask = 0; mask < 1 << widgets.length; mask++) {
       const shown = widgets.filter((w, i) => mask & (1 << i));
       const boxes = widgetLayout(shown, width, height);
       assert.equal(boxes.length, shown.length);
@@ -71,4 +71,70 @@ test('duplicate or off-screen icons stay accessible across pages in both placeme
       items
     );
   }
+});
+
+test('drag snaps to a screen edge, a peer, or the nearest free space without mutating input', () => {
+  const a = { type: 'note', x: 0, y: 0, w: 200, h: 170 };
+  const b = { type: 'todo', x: 440, y: 100, w: 200, h: 170 };
+  const move = (x, y) => moveWidget([a, b], 'note', x, y, 1100, 600);
+  assert.deepEqual(move(894, 422)[0], { ...a, x: 900, y: 430 });
+  assert.deepEqual(move(653, 106)[0], { ...a, x: 648, y: 100 });
+  assert.deepEqual(move(311, 120)[0], { ...a, x: 232, y: 120 });
+  assert.deepEqual(move(440, 100), [
+    { ...b, type: 'note' },
+    { ...a, type: 'todo' },
+  ]);
+  assert.deepEqual([a.x, a.y, b.x, b.y], [0, 0, 440, 100]);
+});
+test('clamping, automatic rearrangement and resizing at screen edges leave room for a shortcut', () => {
+  for (const [width, height] of [
+    [610, 452],
+    [714, 337],
+    [1366, 700],
+    [2200, 1200],
+  ]) {
+    let boxes = widgetLayout(widgets, width, height);
+    for (const { type } of widgets) {
+      for (const [x, y] of [
+        [width / 2, height / 3],
+        [-120, -100],
+        [width, height],
+      ]) {
+        boxes = moveWidget(boxes, type, x, y, width, height);
+        assertVisible(boxes, width, height);
+      }
+      for (const size of [3000, 0]) {
+        boxes = resizeWidget(boxes, type, size, size, width, height, true);
+        const result = itemLayout([{ id: 1 }], { iconSize: 110, showLabels: true }, width, height, boxes);
+        assert.ok(result);
+        assertVisible([...boxes, ...result.pages[0]], width, height);
+      }
+    }
+  }
+  const edge = [{ type: 'date', x: 820, y: 500, w: 180, h: 100 }];
+  assert.deepEqual(resizeWidget(edge, 'date', 265, 180, 1000, 600, true)[0], {
+    type: 'date',
+    x: 735,
+    y: 420,
+    w: 265,
+    h: 180,
+  });
+  const shrunk = resizeWidget(edge, 'date', -1, -1, 1000, 600)[0];
+  assert.deepEqual([shrunk.w, shrunk.h], minimum.date);
+});
+test('a collapsed or hidden date retains its custom size after restore, including across display changes', () => {
+  const date = { type: 'date', size: { w: 350, h: 205 }, position: { x: 0.6, y: 0.25 } };
+  const config = [...widgets.slice(0, -1), date];
+  const layout = () => widgetLayout(config, 1500, 800);
+  const find = () => layout().find((b) => b.type === 'date');
+  const full = find();
+  assert.deepEqual(full, { type: 'date', x: 900, y: 200, w: 350, h: 205 });
+  date.collapsed = true;
+  assert.equal(find().h, 42);
+  date.visible = false;
+  assert.equal(find(), undefined);
+  date.visible = true;
+  date.collapsed = false;
+  assertVisible(widgetLayout(config, 610, 452), 610, 452);
+  assert.deepEqual(find(), full);
 });

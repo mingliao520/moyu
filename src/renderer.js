@@ -10,7 +10,6 @@
   const toast = $('toast');
   let config;
   let searchQuery = '';
-  let currentFolderId = null;
   let selectedId = null;
   let toastTimer;
   let saveTimer;
@@ -30,9 +29,10 @@
     toast.classList.add('show');
     toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
   };
-  const { clamp, intersects, widgetLayout, itemLayout } = desktopLayout;
+  const { clamp, widgetLayout, itemLayout, moveWidget, resizeWidget } = desktopLayout;
   const titles = {
-    clock: '时间与日期',
+    clock: '时间',
+    date: '日期',
     todo: '待办事项',
     calendar: '日历',
     note: '快速笔记',
@@ -93,8 +93,9 @@
     if (['exe', 'file', 'image'].includes(item.type) && !item.missing && window.moyu.fileIcon) {
       return `<span class="native-icon" data-native="${escAttr(item.id)}">${glyph(item.type)}</span>`;
     }
-    if (item.type === 'directory') return glyph('folder');
-    return glyph(item.type === 'internal' ? item.internal : item.type);
+    if (item.type === 'folder') return collectionIcon(getFolder(item.target));
+    if (item.type === 'directory') return folderIcon;
+    return glyph(item.type === 'internal' ? item.internal || item.target : item.type);
   }
   function loadIcons(root) {
     root.querySelectorAll('[data-native]').forEach(async (el) => {
@@ -132,7 +133,6 @@
   const allFolders = () => config.folders || [];
   const getFolder = (id) => allFolders().find((folder) => folder.id === id);
   const itemById = (id) => (config.items || []).find((item) => item.id === id);
-  const itemInFolder = (item, folderId) => (item.parentId || null) === (folderId || null);
   function ensureWidgets() {
     if (!Array.isArray(config.widgets)) config.widgets = [];
     config.widgets = Object.keys(titles).map(
@@ -140,7 +140,7 @@
         config.widgets.find((w) => w?.type === type) || {
           id: type,
           type,
-          visible: type !== 'system',
+          visible: !['date', 'system'].includes(type),
           opacity: 0.86,
         }
     );
@@ -181,6 +181,7 @@
     const width = desktop.clientWidth,
       height = desktop.clientHeight;
     if (!width || !height) return;
+    widgets.classList.toggle('locked', config.desktop.locked);
     boxes = widgetLayout(config.widgets, width, height, config.desktop.mode);
     widgets.querySelectorAll('.widget').forEach((el) => {
       const box = boxes.find((b) => b.type === el.dataset.type);
@@ -194,9 +195,7 @@
     if (!config) return;
     const q = searchQuery.trim().toLowerCase();
     const items = config.items.filter((item) =>
-      q
-        ? `${item.name} ${item.note || ''} ${item.target || ''}`.toLowerCase().includes(q)
-        : itemInFolder(item, currentFolderId)
+      q ? `${item.name} ${item.note || ''} ${item.target || ''}`.toLowerCase().includes(q) : !item.parentId
     );
     const width = desktop.clientWidth,
       height = desktop.clientHeight;
@@ -231,12 +230,14 @@
       el.innerHTML = `<div class="item-icon" data-kind="${escAttr(item.type)}">${iconFor(item)}</div>
         ${config.desktop.showLabels ? '<div class="item-name">' + escapeHtml(item.name) + '</div>' : ''}
         ${item.missing ? '<span class="item-badge">!</span>' : ''}`;
-      el.addEventListener('click', () => {
+      const isFolder = ['folder', 'directory'].includes(item.type);
+      el.addEventListener('click', (event) => {
         selectedId = item.id;
         desktopItems.querySelector('.selected')?.classList.remove('selected');
         el.classList.add('selected');
+        if (isFolder && event.detail <= 1) openItem(item);
       });
-      el.addEventListener('dblclick', () => openItem(item));
+      if (!isFolder) el.addEventListener('dblclick', () => openItem(item));
       el.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') openItem(item);
       });
@@ -275,6 +276,8 @@
   }
 
   function itemsChanged() {
+    explorer.refresh();
+    widgets.classList.toggle('locked', config.desktop.locked);
     renderDesktop();
     if (config.dock.pinned.length) renderDock();
     updateRecent();
@@ -287,7 +290,12 @@
   }
   async function openItem(item) {
     if (!item) return;
-    if (item.type === 'folder') return openFolder(getFolder(item.target) || item);
+    if (item.type === 'folder') {
+      const folder = getFolder(item.target);
+      if (folder) return explorer.open(folder.id);
+      // Some imports identify a physical directory with the old 'folder' type.
+      if (!item.target || !/^(?:[A-Za-z]:[\\/]|[\\/])/.test(item.target)) return notify('找不到该收纳文件夹');
+    }
     if (item.type === 'internal') {
       openInternal(item.internal || item.target);
       return;
@@ -347,7 +355,9 @@
           notify(config.dock.pinned.includes(item.id) ? '已固定到菜单栏' : '已取消固定');
         },
       },
-      { label: '编辑项目', run: () => openEditItem(item) },
+      item.type === 'folder' && getFolder(item.target)
+        ? { label: '编辑文件夹', run: () => openEditFolder(getFolder(item.target)) }
+        : { label: '编辑项目', run: () => openEditItem(item) },
       { label: '移动到文件夹', run: () => moveItem(item) },
       {
         label: '创建副本',
@@ -378,6 +388,7 @@
     showMenu(x, y, [
       { label: '添加项目', run: openAddItem },
       { label: '新建文件夹', run: openNewFolder },
+      { label: '添加组件', run: () => widgetGallery(x, y) },
       { label: '打开设置', run: openSettings },
       { label: config.desktop.mode === 'desktop' ? '切换工作台模式' : '切换桌面模式', run: toggleMode },
       {
@@ -438,20 +449,40 @@
     );
   }
 
-  function openFolder(folder) {
-    const entries = config.items.filter((item) => item.parentId === folder.id);
-    const content = `<div class="form-help" style="margin-bottom:12px">${entries.length ? `文件夹中有 ${entries.length} 个项目` : '这个文件夹还是空的，可以从桌面拖入项目。'}</div><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">${entries.map((item) => `<button class="secondary-button folder-entry" data-id="${escAttr(item.id)}" style="display:flex;flex-direction:column;align-items:center;gap:5px;padding:11px 4px"><span style="font-size:24px">${iconFor(item)}</span><span style="max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px">${escapeHtml(item.name)}</span></button>`).join('')}</div>`;
-    openModal(`文件夹 · ${folder.name}`, content, [
-      { label: '关闭', className: 'secondary-button' },
-      { label: '编辑文件夹', className: 'primary-button', run: () => openEditFolder(folder) },
-    ]);
-    document.querySelectorAll('.folder-entry').forEach((button) =>
-      button.addEventListener('dblclick', () => {
-        closeModal();
-        openItem(itemById(button.dataset.id));
+  async function addPaths(paths, parentId = null, position = {}) {
+    if (!paths.length) return;
+    const additions = await Promise.all(
+      paths.map(async (target) => {
+        const kind = await window.moyu.pathKind(target);
+        return {
+          id: uid(),
+          name: itemName(target),
+          type: kind.kind === 'folder' ? 'directory' : fileType(target),
+          target,
+          parentId,
+          ...position,
+        };
       })
     );
+    if (parentId && !getFolder(parentId)) return notify('目标收纳文件夹已移除');
+    config.items.push(...additions);
+    if (searchQuery) clearSearch();
+    itemsChanged();
+    notify('已添加 ' + paths.length + ' 个项目');
   }
+
+  const explorer = createExplorer({
+    getConfig: () => config,
+    iconFor,
+    loadIcons,
+    openItem,
+    editFolder: openEditFolder,
+    menuFor: showItemMenu,
+    addPaths,
+    changed: itemsChanged,
+    notify,
+    escapeHtml,
+  });
 
   function openModal(title, body, actions = [], options = {}) {
     modalLayer.innerHTML = `<div class="modal ${options.small ? 'small' : ''}"><div class="modal-head"><h2>${escapeHtml(title)}</h2><button class="modal-close" id="modalClose">×</button></div>${options.tabs || ''}<div class="modal-body">${body}</div><div class="modal-foot">${actions.map((action, index) => `<button class="${action.className || 'secondary-button'}" data-modal-action="${index}">${action.label}</button>`).join('')}</div></div>`;
@@ -507,7 +538,7 @@
             type: type === 'file' ? fileType(target) : type === 'folder' ? 'directory' : type,
             target,
             note: $('newNote').value.trim(),
-            parentId: currentFolderId,
+            parentId: null,
           };
           config.items.push(item);
           closeModal();
@@ -527,7 +558,11 @@
               ? '功能标识'
               : '路径或网址';
       $('newTarget').placeholder =
-        type === 'internal' ? 'note、calendar、todo 或 recent' : type === 'url' ? 'https://…' : '选择路径';
+        type === 'internal'
+          ? 'clock、date、note、calendar、todo、recent 或 system'
+          : type === 'url'
+            ? 'https://…'
+            : '选择路径';
     });
     $('chooseTarget').addEventListener('click', async () => {
       const type = $('newType').value;
@@ -541,7 +576,7 @@
               name: itemName(target),
               type: fileType(target),
               target,
-              parentId: currentFolderId,
+              parentId: null,
             })
           );
           closeModal();
@@ -592,8 +627,9 @@
           run: () => {
             folder.name = $('folderName').value.trim() || folder.name;
             folder.color = $('folderColor').value;
-            const shortcut = config.items.find((item) => item.type === 'folder' && item.target === folder.id);
-            if (shortcut) shortcut.name = folder.name;
+            for (const item of config.items) {
+              if (item.type === 'folder' && item.target === folder.id) item.name = folder.name;
+            }
             closeModal();
             itemsChanged();
             notify('文件夹已更新');
@@ -624,13 +660,16 @@
     );
   }
 
+  let todoDraft = '';
   function renderWidgets() {
-    const draft = widgets.querySelector('.todo-input')?.value || '';
+    cancelWidgetGesture?.();
+    todoDraft = widgets.querySelector('.todo-input')?.value ?? todoDraft;
     widgets.replaceChildren();
     for (const widget of config.widgets.filter((w) => w.visible !== false)) {
       const type = widget.type;
       const el = document.createElement('section');
       el.className = 'widget ' + type;
+      el.classList.toggle('collapsed', Boolean(widget.collapsed));
       el.dataset.type = type;
       el.dataset.id = widget.id;
       el.style.setProperty('--widget-opacity', widget.opacity ?? 0.86);
@@ -638,18 +677,25 @@
       el.innerHTML = `<div class="widget-header">
         <span class="widget-title">${glyph(type)}<span>${titles[type]}</span></span>
         <span class="widget-tools"></span>
-        <button class="widget-hide" title="隐藏${titles[type]}" aria-label="隐藏${titles[type]}">${glyph('hide')}</button>
-        </div><div class="widget-body"></div>`;
+        <span class="widget-controls">
+          <button class="widget-collapse" title="${widget.collapsed ? '展开' : '收起'}${titles[type]}" aria-expanded="${!widget.collapsed}">${glyph(widget.collapsed ? 'down' : 'hide')}</button>
+          <button class="widget-hide" title="隐藏${titles[type]}" aria-label="隐藏${titles[type]}">${glyph('close')}</button>
+        </span>
+        </div><div class="widget-body"></div>
+        <span class="widget-grip" role="button" tabindex="0" aria-label="调整${titles[type]}大小" title="拖动调整大小，或使用方向键"></span>`;
       const body = el.querySelector('.widget-body');
       const tools = el.querySelector('.widget-tools');
       if (type === 'clock') {
         body.innerHTML = '<div class="clock-time"></div><div class="clock-date"></div>';
+      } else if (type === 'date') {
+        body.innerHTML =
+          '<strong class="date-day"></strong><div><div class="date-week"></div><div class="date-month"></div></div>';
       } else if (type === 'todo') {
         body.innerHTML = `<form class="todo-form"><button aria-label="添加待办" title="添加待办">${glyph('add')}</button>
           <input class="todo-input" placeholder="添加待办，回车确认" aria-label="添加待办内容" maxlength="500"></form>
           <div class="todo-list" tabindex="0"></div>`;
         const input = body.querySelector('.todo-input');
-        input.value = draft;
+        input.value = todoDraft;
         body.querySelector('form').onsubmit = (e) => {
           e.preventDefault();
           if (!input.value.trim()) return input.focus();
@@ -684,12 +730,8 @@
           body.textContent = `v${info.version} · ${info.platform} / ${info.arch}`;
         });
       }
-      el.querySelector('.widget-hide').onclick = () => {
-        widget.visible = false;
-        renderWidgets();
-        debounceSave();
-        notify('已隐藏，可在设置的「组件」中恢复');
-      };
+      el.querySelector('.widget-collapse').onclick = () => collapseWidget(widget);
+      el.querySelector('.widget-hide').onclick = () => hideWidget(widget);
       widgets.appendChild(el);
       makeWidgetDraggable(el, widget);
     }
@@ -706,9 +748,18 @@
       currentDay = now.toDateString();
       renderCalendar();
     }
+    const date = widgets.querySelector('.date');
+    if (date) {
+      const weekday = now.toLocaleDateString('zh-CN', { weekday: 'long' });
+      date.querySelector('.date-day').textContent = now.getDate();
+      date.querySelector('.date-week').textContent = weekday;
+      date.querySelector('.date-month').textContent = now.getFullYear() + '年' + (now.getMonth() + 1) + '月';
+      date.querySelector('.widget-title span').textContent = now.getMonth() + 1 + '月' + now.getDate() + '日';
+    }
     const clock = widgets.querySelector('.clock-time');
     if (!clock) return;
     clock.textContent = now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    widgets.querySelector('.clock .widget-title span').textContent = clock.textContent;
     widgets.querySelector('.clock-date').textContent = now
       .toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
       .replace('星期', '　星期');
@@ -781,36 +832,210 @@
       };
     });
   }
-  function makeWidgetDraggable(el, widget) {
-    const header = el.querySelector('.widget-header');
-    let start;
-    header.onpointerdown = (e) => {
-      if (e.button !== 0 || e.target.closest('button') || config.desktop.locked) return;
-      start = { x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop };
-      header.setPointerCapture(e.pointerId);
+  function updateWidgetState(widget, changes) {
+    Object.assign(widget, changes);
+    renderWidgets();
+    debounceSave();
+  }
+  function hideWidget(widget) {
+    updateWidgetState(widget, { visible: false });
+    notify('已隐藏，可右键桌面选择“添加组件”恢复');
+  }
+  function collapseWidget(widget) {
+    updateWidgetState(widget, { collapsed: !widget.collapsed });
+  }
+  function widgetGallery(clientX, clientY) {
+    const descriptions = {
+      clock: '实时显示本地时间',
+      date: '年月、日期和星期',
+      calendar: '浏览整月与切换月份',
+      todo: '记录任务和完成进度',
+      note: '随手记录，自动保存',
+      recent: '快速访问最近的项目',
+      system: '版本与系统信息',
     };
-    header.onpointermove = (e) => {
-      if (!start) return;
-      el.classList.add('dragging');
-      el.style.left = clamp(start.left + e.clientX - start.x, 0, desktop.clientWidth - el.offsetWidth) + 'px';
-      el.style.top = clamp(start.top + e.clientY - start.y, 0, desktop.clientHeight - el.offsetHeight) + 'px';
-    };
-    header.onlostpointercapture = (e) => {
-      if (!start) return;
-      start = null;
-      if (!el.classList.contains('dragging')) return;
-      el.classList.remove('dragging');
-      const target = { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight };
-      if (boxes.some((b) => b.type !== widget.type && intersects(b, target, 6))) {
-        notify('请拖到桌面空白处');
-      } else {
-        widget.anchor = {
-          x: target.x / (desktop.clientWidth - target.w),
-          y: target.y / (desktop.clientHeight - target.h),
-        };
-        debounceSave();
+    const cards = config.widgets
+      .map((w) => {
+        const state = w.visible === false ? '添加' : w.collapsed ? '展开' : '定位';
+        return `<div class="widget-card">
+        <span class="widget-symbol symbol-${w.type}">${glyph(w.type)}</span>
+        <div><strong>${titles[w.type]}</strong><small>${descriptions[w.type]}</small></div>
+        <button data-add-widget="${w.type}" class="${w.visible !== false ? 'secondary-button' : 'primary-button'}">${state}</button>
+      </div>`;
+      })
+      .join('');
+    openModal('添加组件', '<div class="widget-gallery">' + cards + '</div>', [
+      {
+        label: '管理组件',
+        run: () => {
+          openSettings();
+          modalLayer.querySelector('[data-tab="widgets"]').click();
+        },
+      },
+      { label: '完成', className: 'primary-button' },
+    ]);
+    for (const btn of modalLayer.querySelectorAll('[data-add-widget]')) {
+      btn.onclick = () => {
+        const w = config.widgets.find((v) => v.type === btn.dataset.addWidget);
+        const fresh = w.visible === false && !w.position && !w.anchor && !w.size && !config.desktop.locked;
+        if (fresh) {
+          const area = desktop.getBoundingClientRect();
+          const sizes = {
+            date: [235, 120],
+            clock: [264, 143],
+            recent: [320, 105],
+            system: [245, 103],
+            calendar: [278, 258],
+            note: [270, 190],
+            todo: [268, 230],
+          };
+          const [width, height] = sizes[w.type];
+          w.size = { w: width, h: height };
+          w.position = {
+            x: clamp((clientX - area.left - width / 2) / area.width, 0, 1),
+            y: clamp((clientY - area.top - 22) / area.height, 0, 1),
+          };
+        }
+        closeModal();
+        openInternal(w.type);
+      };
+    }
+  }
+  function saveBoxes(next, resized) {
+    const width = desktop.clientWidth,
+      height = desktop.clientHeight;
+    for (const box of next) {
+      const old = boxes.find((b) => b.type === box.type);
+      if (old.x === box.x && old.y === box.y && old.w === box.w && old.h === box.h) continue;
+      const w = config.widgets.find((w) => w.type === box.type);
+      w.position = { x: box.x / width, y: box.y / height };
+      if (box.type === resized) w.size = { w: box.w, h: box.h };
+    }
+    // A smaller display can temporarily substitute responsive sizes. If a user
+    // edits that layout, keep the previewed positions even after the next render.
+    const replay = widgetLayout(config.widgets, width, height, config.desktop.mode);
+    const mismatch = next.some((box) => {
+      const actual = replay.find((b) => b.type === box.type);
+      return actual.x !== box.x || actual.y !== box.y || actual.w !== box.w || actual.h !== box.h;
+    });
+    if (mismatch) {
+      for (const box of next) {
+        const w = config.widgets.find((w) => w.type === box.type);
+        w.position = { x: box.x / width, y: box.y / height };
+        if (!w.collapsed && w.size) w.size = { w: box.w, h: box.h };
       }
-      layoutDesktop();
+    }
+    layoutDesktop();
+    debounceSave();
+  }
+  function showWidgetMenu(e, widget) {
+    if (e.target.closest('textarea,input')) return;
+    e.preventDefault();
+    const size = (factor) => {
+      const box = boxes.find((b) => b.type === widget.type);
+      saveBoxes(
+        resizeWidget(
+          boxes,
+          widget.type,
+          box.w * factor,
+          box.h * factor,
+          desktop.clientWidth,
+          desktop.clientHeight,
+          true
+        ),
+        widget.type
+      );
+    };
+    const actions = [{ label: widget.collapsed ? '展开组件' : '收起组件', run: () => collapseWidget(widget) }];
+    if (!config.desktop.locked) {
+      if (!widget.collapsed)
+        actions.push({ label: '放大组件', run: () => size(1.2) }, { label: '缩小组件', run: () => size(0.8) });
+      actions.push({
+        label: '恢复默认大小',
+        run: () => {
+          delete widget.size;
+          updateWidgetState(widget, { collapsed: false });
+        },
+      });
+    }
+    actions.push({ label: '隐藏组件', run: () => hideWidget(widget) }, 'divider', {
+      label: '添加组件',
+      run: () => widgetGallery(e.clientX, e.clientY),
+    });
+    showMenu(e.clientX, e.clientY, actions);
+  }
+
+  // Preview the final legal placement before releasing the pointer. Commit once,
+  // so cancel, lost capture and window resize never leave a half-saved layout.
+  let cancelWidgetGesture;
+  function makeWidgetDraggable(el, widget) {
+    el.oncontextmenu = (e) => showWidgetMenu(e, widget);
+    const grip = el.querySelector('.widget-grip');
+    const header = el.querySelector('.widget-header');
+    function begin(e) {
+      const sizing = e.currentTarget === grip;
+      if (e.button !== 0 || !e.isPrimary || config.desktop.locked || (!sizing && e.target.closest('button')))
+        return;
+      e.preventDefault();
+      hideMenu();
+      cancelWidgetGesture?.();
+      const handle = e.currentTarget;
+      const original = boxes.find((b) => b.type === widget.type);
+      const width = desktop.clientWidth,
+        height = desktop.clientHeight;
+      let next = boxes;
+      const preview = document.createElement('div');
+      preview.className = 'widget-preview';
+      const showLayout = (list) => {
+        for (const b of list) setRect(widgets.querySelector('[data-type="' + b.type + '"]'), b);
+      };
+      function finish(commit) {
+        handle.onpointermove = handle.onpointerup = handle.onpointercancel = handle.onlostpointercapture = null;
+        cancelWidgetGesture = null;
+        el.classList.remove('dragging');
+        preview.remove();
+        if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
+        if (commit && next !== boxes) saveBoxes(next, sizing ? widget.type : null);
+        else showLayout(boxes);
+      }
+      cancelWidgetGesture = () => finish(false);
+      handle.setPointerCapture(e.pointerId);
+      handle.onpointermove = (event) => {
+        const dx = event.clientX - e.clientX,
+          dy = event.clientY - e.clientY;
+        if (Math.abs(dx) + Math.abs(dy) < 3 && !preview.isConnected) return;
+        if (!preview.isConnected) {
+          widgets.appendChild(preview);
+          el.classList.add('dragging');
+        }
+        next = sizing
+          ? resizeWidget(boxes, widget.type, original.w + dx, original.h + dy, width, height)
+          : moveWidget(boxes, widget.type, original.x + dx, original.y + dy, width, height);
+        const target = next.find((b) => b.type === widget.type);
+        setRect(preview, target);
+        preview.textContent = sizing ? target.w + ' × ' + target.h : '';
+        if (sizing) showLayout(next);
+        else
+          setRect(el, {
+            ...original,
+            x: clamp(original.x + dx, 0, width - original.w),
+            y: clamp(original.y + dy, 0, height - original.h),
+          });
+      };
+      handle.onpointerup = () => finish(true);
+      handle.onpointercancel = handle.onlostpointercapture = cancelWidgetGesture;
+    }
+    header.onpointerdown = grip.onpointerdown = begin;
+    grip.onkeydown = (e) => {
+      if (config.desktop.locked || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      e.preventDefault();
+      const b = boxes.find((b) => b.type === widget.type);
+      const dx = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0;
+      const dy = e.key === 'ArrowUp' ? -16 : e.key === 'ArrowDown' ? 16 : 0;
+      saveBoxes(
+        resizeWidget(boxes, b.type, b.w + dx, b.h + dy, desktop.clientWidth, desktop.clientHeight),
+        b.type
+      );
     };
   }
   function horizontalWheel(e) {
@@ -937,7 +1162,7 @@
         )
         .join('') +
       '<button class="secondary-button wide" id="restoreLayout">恢复自动布局</button>' +
-      '<span class="form-help wide">仅恢复组件位置，保留显示状态、笔记、待办和快捷方式。</span></div>'
+      '<span class="form-help wide">恢复组件的位置和大小，保留隐藏状态、笔记、待办和快捷方式。</span></div>'
     );
   }
   function renderUsername() {
@@ -987,10 +1212,13 @@
       $('restoreLayout').onclick = () => {
         for (const w of config.widgets) {
           delete w.anchor;
+          delete w.position;
+          delete w.size;
+          delete w.collapsed;
           delete w.x;
           delete w.y;
         }
-        layoutDesktop();
+        renderWidgets();
         debounceSave();
         notify('已恢复自动布局');
       };
@@ -1098,7 +1326,7 @@
       });
       on('locked', 'change', (e) => {
         config.desktop.locked = e.target.checked;
-        renderDesktop();
+        layoutDesktop();
       });
     }
     if (tab === 'data') {
@@ -1128,6 +1356,7 @@
   }
 
   function renderAll() {
+    explorer.close();
     renderUsername();
     ensureWidgets();
     applyBackground();
@@ -1140,8 +1369,12 @@
     pageIndex = 0;
     renderDesktop();
   }
-  desktop.addEventListener('contextmenu', (e) => {
-    if (e.target.closest('.widget, .desktop-item')) return;
+  appRoot.addEventListener('contextmenu', (e) => {
+    if (
+      e.defaultPrevented ||
+      e.target.closest('.widget,.desktop-item,.explorer,.dock,.context-menu,.top-actions,.page-indicator')
+    )
+      return;
     e.preventDefault();
     showDesktopMenu(e.clientX, e.clientY);
   });
@@ -1171,23 +1404,7 @@
       return;
     }
     const paths = Array.from(e.dataTransfer.files, (f) => window.moyu.filePath(f)).filter(Boolean);
-    if (paths.length) {
-      for (const path of paths) {
-        const kind = await window.moyu.pathKind(path);
-        config.items.push({
-          id: uid(),
-          name: itemName(path),
-          type: kind.kind === 'folder' ? 'directory' : fileType(path),
-          target: path,
-          parentId: folder?.target || currentFolderId,
-          x,
-          y,
-        });
-      }
-      clearSearch();
-      itemsChanged();
-      notify('已添加 ' + paths.length + ' 个项目');
-    }
+    await addPaths(paths, folder?.target || null, { x, y });
   });
   $('searchInput').oninput = (e) => {
     searchQuery = e.target.value;
@@ -1205,8 +1422,10 @@
   document.addEventListener('keydown', (e) => {
     if (busy) return;
     if (e.key === 'Escape') {
+      if (cancelWidgetGesture) return cancelWidgetGesture();
       if (!menu.classList.contains('hidden')) hideMenu();
       else if (!modalLayer.classList.contains('hidden')) closeModal();
+      else if (explorer.visible()) explorer.close();
       else {
         clearSearch();
         $('searchInput').blur();
@@ -1225,8 +1444,9 @@
   function openInternal(id) {
     const widget = config.widgets.find((w) => w.type === id);
     if (!widget) return notify('没有找到此组件');
-    if (!widget.visible) {
+    if (widget.visible === false || widget.collapsed) {
       widget.visible = true;
+      widget.collapsed = false;
       renderWidgets();
       debounceSave();
     }
@@ -1236,6 +1456,7 @@
   }
   let frame;
   window.addEventListener('resize', () => {
+    cancelWidgetGesture?.();
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
       hideMenu();

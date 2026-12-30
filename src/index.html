@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>摸鱼神器</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="explorer.css" />
 </head>
 <body>
   <main id="app" class="app">
@@ -19,6 +20,7 @@
         <span id="modeName" class="brand-sub">我的桌面</span>
       </div>
       <div class="top-actions">
+        <button class="icon-button hidden" id="restoreExplorer" title="还原文件夹" aria-label="还原文件夹" data-glyph="folder"></button>
         <label id="searchBar" class="search-bar"><span data-glyph="search"></span>
           <input id="searchInput" placeholder="搜索项目" aria-label="搜索项目" autocomplete="off" spellcheck="false"/>
           <kbd>Ctrl K</kbd><button type="button" id="clearSearch" title="清除搜索" aria-label="清除搜索" class="hidden" data-glyph="close"></button>
@@ -37,12 +39,14 @@
     </section>
     <nav id="pageIndicator" class="page-indicator hidden" aria-label="桌面分页"></nav>
     <nav id="dock" class="dock" aria-label="快捷菜单"></nav>
+    <section id="explorer" class="explorer hidden" role="dialog" aria-label="收纳文件夹"></section>
     <div id="contextMenu" class="context-menu hidden"></div>
   </main>
   <div id="modalLayer" class="modal-layer hidden"></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="layout.js"></script>
   <script src="icons.js"></script>
+  <script src="explorer.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

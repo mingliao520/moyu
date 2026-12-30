@@ -12,6 +12,11 @@ fs.writeFileSync(
   file,
   JSON.stringify({
     version: 1,
+    folders: [{ id: 'work', name: '工作目录', color: '#3377dd' }],
+    items: [
+      { id: 'virtual', type: 'folder', target: 'work', name: '工作目录' },
+      { id: 'link', type: 'internal', target: 'note', name: '快速笔记', parentId: 'work' },
+    ],
     note: '原有内容',
     widgets: [{ type: 'calendar', id: 'calendar', x: 580, y: 26, w: 245, h: 175, visible: true }],
     background: { type: 'color', color: '#102030' },
@@ -39,6 +44,48 @@ app.on('web-contents-created', (_event, contents) => {
       })()`);
       assert.ok(result[0] >= 28 && result[0] <= 31);
       assert.deepEqual(result.slice(1), [true, true, '原有内容']);
+      const explorer = await contents.executeJavaScript(`(() => {
+        const find = selector=>document.querySelector(selector);
+        find('.desktop-item[data-id="virtual"]').click();
+        const numbers = [find('#explorerTitle').textContent, document.querySelectorAll('.folder-entry').length];
+        find('#folderIcons').click();
+        numbers.push(find('#explorer').classList.contains('icons'));
+        const filter=find('#folderFilter');
+        filter.value='no match';
+        filter.dispatchEvent(new Event('input'));
+        numbers.push(document.querySelectorAll('.folder-entry').length);
+        find('#folderUp').click();
+        numbers.push(find('#explorerTitle').textContent);
+        find('#folderBack').click();
+        find('#folderDetails').click();
+        find('#folderMin').click();
+        find('#restoreExplorer').click();
+        numbers.push(find('#explorerTitle').textContent,find('.folder-entry').dataset.id);
+        find('#folderClose').click();
+        return numbers;
+      })()`);
+      assert.deepEqual(explorer, ['工作目录', 1, true, 0, '我的桌面', '工作目录', 'link']);
+      const date = await contents.executeJavaScript(`(() => {
+        const find=selector=>document.querySelector(selector);
+        const add = () => {
+          find('#desktopItems').dispatchEvent(new MouseEvent('contextmenu',{clientX:890,clientY:300,bubbles:true,cancelable:true}));
+          Array.from(document.querySelectorAll('#contextMenu button')).find(b=>b.textContent==='添加组件').click();
+          find('[data-add-widget=date]').click();
+        };
+        const checks=[!find('.date')];
+        add();
+        const width=find('.date').offsetWidth;
+        find('.date .widget-grip').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
+        checks.push(find('.date').offsetWidth-width);
+        find('.date .widget-collapse').click();
+        checks.push(find('.date').offsetHeight);
+        find('.date .widget-hide').click();
+        checks.push(!find('.date'));
+        add();
+        checks.push(find('.date').offsetHeight>42,find('.date').offsetWidth-width);
+        return checks;
+      })()`);
+      assert.deepEqual(date, [true, 16, 42, true, true, 16]);
       const names = await contents.executeJavaScript(`(() => {
         const label = document.getElementById('displayName');
         const values = [label.textContent];
@@ -73,6 +120,7 @@ app.once('will-quit', () => {
   clearTimeout(timeout);
   const config = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (
+    !config.widgets.some((w) => w.type === 'date' && w.visible && !w.collapsed && w.size?.w > 0) ||
     config.settings.username !== '小鱼 <OK>' ||
     config.note !== '原有内容，退出前输入' ||
     config.background.color !== '#102030' ||
@@ -82,7 +130,9 @@ app.once('will-quit', () => {
     app.exit(1);
     return;
   }
-  console.log('PASS: legacy config, username, setting visibility, calendar, note, save and quit');
+  console.log(
+    'PASS: legacy config, username, collection browser, widget gallery, resize, collapse, restore, calendar, note, save and quit'
+  );
 });
 process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 require('../main.js');
