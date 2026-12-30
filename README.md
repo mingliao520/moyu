@@ -36,6 +36,8 @@ npm run dist
 
 默认生成安装版、便携版和未压缩目录到 `release/`。Windows 原生环境可直接生成 NSIS 安装器和便携 EXE。Linux 交叉打包 NSIS 需要预装 `wine`。
 
+只需要跨平台可解压 ZIP 时，可以运行 `npm run dist:zip`。
+
 ## 配置位置
 
 配置保存在 Electron 的 `app.getPath('userData')` 目录，文件名为 `desktop-config.json`，备份文件为 `desktop-config.backup.json`。软件只保存原文件路径和项目配置，不复制或上传用户文件。
