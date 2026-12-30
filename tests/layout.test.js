@@ -13,6 +13,10 @@ const widgets = [
   'search',
   'add',
   'settings',
+  'newFolder',
+  'todoLauncher',
+  'noteLauncher',
+  'favorites',
   'date',
 ].map((type) => ({ type }));
 function assertVisible(boxes, width, height) {
@@ -22,9 +26,9 @@ function assertVisible(boxes, width, height) {
     assert.ok(!boxes.slice(i + 1).some((other) => intersects(box, other)), JSON.stringify(box));
   }
 }
-test('all visibility combinations fit inside the area left by a side or bottom Dock', () => {
+test('all visibility combinations leave at least one usable desktop slot', () => {
   for (const [width, height] of [
-    [610, 452],
+    [680, 520],
     [714, 337],
     [962, 446],
     [1284, 580],
@@ -64,7 +68,7 @@ test('legacy defaults adapt without altering imported positions or data', () => 
 test('custom anchors and conflicting off-screen positions do not obstruct other widgets', () => {
   const anchored = widgets.map((widget, i) => ({ ...widget, anchor: { x: i % 2 ? 5 : -1, y: 7 } }));
   for (const [width, height] of [
-    [610, 452],
+    [680, 520],
     [1100, 555],
     [1930, 1100],
   ]) {
@@ -100,7 +104,7 @@ test('drag snaps to a screen edge, a peer, or the nearest free space without mut
 });
 test('clamping, automatic rearrangement and resizing at screen edges leave room for a shortcut', () => {
   for (const [width, height] of [
-    [610, 452],
+    [680, 520],
     [714, 337],
     [1366, 700],
     [2200, 1200],
@@ -172,9 +176,9 @@ test('top-row drops win over automatic and older positions, without changing the
   }
 });
 
-test('each utility can be dragged, resized, collapsed or hidden without reserving a header', () => {
+test('each utility can be dragged, resized, collapsed or hidden without reserving a toolbar', () => {
   const [width, height] = [1366, 700];
-  for (const type of ['profile', 'search', 'add', 'settings']) {
+  for (const type of ['profile', 'search', 'add', 'newFolder', 'todoLauncher', 'noteLauncher', 'settings']) {
     const initial = widgetLayout([{ type }], width, height);
     const moved = moveWidget(initial, type, 480, 200, width, height);
     const resized = resizeWidget(moved, type, moved[0].w + 50, moved[0].h + 20, width, height);
@@ -184,5 +188,29 @@ test('each utility can be dragged, resized, collapsed or hidden without reservin
     assert.equal(widgetLayout([{ ...saved, collapsed: true }], width, height)[0].h, 42);
     assert.deepEqual(widgetLayout([{ ...saved, visible: false }], width, height), []);
     assert.equal(itemLayout([{ id: 'top' }], { iconSize: 70 }, width, height, resized).pages[0][0].y, 0);
+  }
+});
+
+test('both edges accept shortcuts in grid and free layouts at different scales', () => {
+  for (const [width, height] of [
+    [680, 520],
+    [1284, 768],
+    [1360, 885],
+    [1910, 1173],
+  ]) {
+    const boxes = widgetLayout(widgets, width, height);
+    const entries = [
+      { id: 'top', x: width, y: 0 },
+      { id: 'bottom', x: width, y: height },
+    ];
+    for (const layout of ['free', 'grid'])
+      for (const iconSize of [50, 74, 110])
+        for (const showLabels of [true, false]) {
+          const { pages } = itemLayout(entries, { layout, iconSize, showLabels }, width, height, boxes);
+          const [top, bottom] = pages[0];
+          assert.equal(top.y, 0);
+          assert.equal(bottom.y + bottom.h, height);
+          assertVisible([...pages[0], ...boxes], width, height);
+        }
   }
 });

@@ -4,15 +4,16 @@ const fs = require('fs');
 
 let mainWindow;
 const isDev = process.argv.includes('--dev');
+const launcherTypes = ['newFolder', 'todoLauncher', 'noteLauncher'];
 const defaultConfig = {
-  version: 2,
+  version: 3,
   items: [],
   folders: [],
-  dock: { visible: true, position: 'bottom', height: 68, opacity: 0.86, radius: 20, blur: 22, color: '#111827', pinned: [] },
+  pinnedIds: [],
   desktop: { mode: 'desktop', layout: 'grid', iconSize: 74, showLabels: true, locked: false, page: 0, pages: 1 },
   background: { type: 'twilight', color: '#111827', color2: '#312e81', image: '', fit: 'cover', blur: 0, opacity: 1, overlay: 0.12, themeName: '暮色山湖' },
-  widgets: ['clock', 'todo', 'note', 'calendar', 'recent', 'system', 'date', 'profile', 'search', 'add', 'settings'].map(type => ({
-    id: type, type, visible: !['date', 'system'].includes(type), opacity: .86
+  widgets: ['clock', 'todo', 'note', 'calendar', 'recent', 'system', 'date', 'profile', 'search', 'add', ...launcherTypes, 'settings', 'favorites'].map(type => ({
+    id: type, type, visible: !['date', 'system', 'favorites'].includes(type), opacity: .86
   })),
   todos: [],
   note: '',
@@ -36,9 +37,20 @@ function mergeConfig(input) {
   }
   const name = result.settings.username;
   result.settings.username = typeof name === 'string' ? name.replace(/[\r\n]+/g, ' ').trim() : '';
-  if (!Array.isArray(result.dock.pinned)) result.dock.pinned = [];
-  if (!['left', 'right', 'bottom'].includes(result.dock.position)) result.dock.position = 'bottom';
-  if (!Number.isFinite(Number(result.dock.height))) result.dock.height = defaultConfig.dock.height;
+  // v1.5 and earlier stored the ordered shortcut IDs inside the fixed Dock.
+  const pins = Array.isArray(source.pinnedIds) ? source.pinnedIds : source.dock?.pinned;
+  const itemIds = new Set(result.items.map(item => item.id));
+  result.pinnedIds = [...new Set(Array.isArray(pins) ? pins : [])].filter(id =>
+    typeof id === 'string' && itemIds.has(id)
+  );
+  const showLaunchers = source.dock?.visible !== false;
+  result.widgets = defaultConfig.widgets.map(defaults => {
+    const widget = Array.isArray(source.widgets) && result.widgets.find(entry => entry.type === defaults.type);
+    if (widget) return { ...defaults, ...widget };
+    if (defaults.type === 'favorites') return { ...defaults, visible: showLaunchers && result.pinnedIds.length > 0 };
+    if (launcherTypes.includes(defaults.type)) return { ...defaults, visible: showLaunchers };
+    return { ...defaults };
+  });
   return result;
 }
 function safeWrite(file, value) {

@@ -4,7 +4,6 @@
   const desktop = $('desktop');
   const desktopItems = $('desktopItems');
   const widgets = $('widgets');
-  const dock = $('dock');
   const menu = $('contextMenu');
   const modalLayer = $('modalLayer');
   const toast = $('toast');
@@ -42,6 +41,10 @@
     search: '搜索框',
     add: '添加项目',
     settings: '设置',
+    favorites: '常用项目',
+    newFolder: '新建文件夹',
+    todoLauncher: '待办入口',
+    noteLauncher: '笔记入口',
   };
   const appRoot = $('app');
   const indicator = $('pageIndicator');
@@ -140,17 +143,7 @@
   const allFolders = () => config.folders || [];
   const getFolder = (id) => allFolders().find((folder) => folder.id === id);
   const itemById = (id) => (config.items || []).find((item) => item.id === id);
-  function ensureWidgets() {
-    if (!Array.isArray(config.widgets)) config.widgets = [];
-    config.widgets = Object.keys(titles).map(
-      (type) =>
-        config.widgets.find((w) => w?.type === type) || {
-          id: type,
-          type,
-          visible: !['date', 'system'].includes(type),
-          opacity: 0.86,
-        }
-    );
+  function upgradeAppearance() {
     const bg = config.background;
     // Upgrade the untouched v1 wallpaper only. Keep custom images and colors.
     if (
@@ -165,7 +158,7 @@
     ) {
       Object.assign(bg, { type: 'twilight', themeName: '暮色山湖' });
     }
-    config.version = 2;
+    config.version = 3;
   }
   function applyBackground() {
     const bg = config.background;
@@ -286,7 +279,7 @@
     explorer.refresh();
     widgets.classList.toggle('locked', config.desktop.locked);
     renderDesktop();
-    if (config.dock.pinned.length) renderDock();
+    updateFavorites();
     updateRecent();
     debounceSave();
   }
@@ -351,16 +344,8 @@
     showMenu(x, y, [
       { label: '打开', run: () => openItem(item) },
       {
-        label: (config.dock.pinned || []).includes(item.id) ? '取消固定到菜单栏' : '固定到菜单栏',
-        run: () => {
-          config.dock.pinned = config.dock.pinned || [];
-          if (config.dock.pinned.includes(item.id))
-            config.dock.pinned = config.dock.pinned.filter((id) => id !== item.id);
-          else config.dock.pinned.push(item.id);
-          renderDock();
-          debounceSave();
-          notify(config.dock.pinned.includes(item.id) ? '已固定到菜单栏' : '已取消固定');
-        },
+        label: config.pinnedIds.includes(item.id) ? '从常用项目移除' : '固定到常用项目',
+        run: () => toggleFavorite(item),
       },
       item.type === 'folder' && getFolder(item.target)
         ? { label: '编辑文件夹', run: () => openEditFolder(getFolder(item.target)) }
@@ -423,9 +408,8 @@
           if (entry.parentId === item.target) entry.parentId = null;
         });
       }
-      config.dock.pinned = config.dock.pinned.filter((id) => id !== item.id);
+      config.pinnedIds = config.pinnedIds.filter((id) => id !== item.id);
       itemsChanged();
-      renderDock();
       notify('项目已删除');
     };
     if (
@@ -700,7 +684,15 @@
         openSettings();
         $('username').select();
       };
-    } else action.onclick = type === 'settings' ? openSettings : openAddItem;
+    } else {
+      action.onclick = {
+        settings: openSettings,
+        add: openAddItem,
+        newFolder: openNewFolder,
+        todoLauncher: () => openInternal('todo'),
+        noteLauncher: () => openInternal('note'),
+      }[type];
+    }
   }
 
   let todoDraft = '';
@@ -793,6 +785,7 @@
     renderCalendar();
     updateClock();
     updateRecent();
+    updateFavorites();
     layoutDesktop();
   }
   let currentDay;
@@ -911,6 +904,10 @@
       search: '搜索项目 · Ctrl K',
       add: '添加文件、目录或网址',
       settings: '外观、布局与退出',
+      favorites: '固定常用快捷方式',
+      newFolder: '创建收纳文件夹',
+      todoLauncher: '一键打开待办事项',
+      noteLauncher: '一键打开快速笔记',
     };
     const cards = config.widgets
       .map((w) => {
@@ -950,6 +947,10 @@
             search: [274, 56],
             add: [56, 56],
             settings: [56, 56],
+            favorites: [314, 110],
+            newFolder: [56, 56],
+            todoLauncher: [56, 56],
+            noteLauncher: [56, 56],
           };
           const [width, height] = sizes[w.type];
           w.size = { w: width, h: height };
@@ -1130,71 +1131,74 @@
       this.scrollLeft += e.deltaY;
     }
   }
-  function renderDock() {
-    const d = config.dock;
-    const side = ['left', 'right'].includes(d.position);
-    dock.className = 'dock ' + (side ? d.position : 'bottom');
-    dock.classList.toggle('hidden', !d.visible);
-    const thickness = clamp(Number(d.height), 48, 110);
-    appRoot.dataset.dock = d.visible ? d.position : 'hidden';
-    appRoot.style.setProperty('--dock-size', thickness + 'px');
-    dock.style.setProperty('--dock-icon', Math.min(64, thickness - 20) + 'px');
-    dock.style.setProperty('--dock-radius', Number(d.radius) + 'px');
-    dock.style.backgroundColor =
-      (d.color || '#111827') +
-      Math.round(d.opacity * 255)
-        .toString(16)
-        .padStart(2, '0');
-    const pinned = (d.pinned || []).map(itemById).filter(Boolean);
-    const actions = [
-      ['add', '添加项目', openAddItem],
-      ['newFolder', '新建文件夹', openNewFolder],
-      ['todo', '待办事项', () => openInternal('todo')],
-      ['note', '快速笔记', () => openInternal('note')],
-      ['settings', '打开设置', openSettings],
-    ];
-    const pinnedHtml = pinned
-      .map(
-        (item) => `<button class="dock-item" draggable="true" data-id="${escAttr(item.id)}"
-      title="${escAttr(item.name)}">${iconFor(item)}</button>`
-      )
-      .join('');
-    dock.innerHTML =
-      (pinned.length ? pinnedHtml + '<span class="dock-divider"></span>' : '') +
-      actions
+  function toggleFavorite(item) {
+    const index = config.pinnedIds.indexOf(item.id);
+    if (index < 0) {
+      config.pinnedIds.push(item.id);
+      openInternal('favorites');
+      notify('已固定到常用项目');
+    } else {
+      config.pinnedIds.splice(index, 1);
+      notify('已从常用项目移除');
+    }
+    updateFavorites();
+    if (index < 0) {
+      const list = widgets.querySelector('.favorites .widget-body');
+      list.scrollLeft = list.scrollWidth;
+    }
+    debounceSave();
+  }
+
+  // Favorites reference the same items as the desktop and collection windows.
+  function updateFavorites() {
+    const list = widgets.querySelector('.favorites .widget-body');
+    if (!list) return;
+    const entries = config.pinnedIds.map(itemById).filter(Boolean);
+    const hint = '拖入项目，或右键项目选择固定';
+    list.innerHTML =
+      entries
         .map(
-          ([action, title]) => `<button class="dock-item" data-action="${action}"
-        title="${title}" aria-label="${title}">${glyph(action)}</button>`
+          (item) =>
+            `<button class="recent-row" data-pin="${escAttr(item.id)}" draggable="${!config.desktop.locked}" title="${escAttr(item.name)}">
+      ${iconFor(item)}<span class="recent-name">${escapeHtml(item.name)}</span></button>`
         )
-        .join('');
-    dock.querySelectorAll('button').forEach((button) => {
-      const id = button.dataset.id;
-      button.onclick = id ? () => openItem(itemById(id)) : actions.find((a) => a[0] === button.dataset.action)[2];
-      if (!id) return;
-      button.ondragstart = (e) => e.dataTransfer.setData('text/moyu-dock', id);
-      button.ondragover = (e) => e.preventDefault();
-      button.ondrop = (e) => {
+        .join('') || `<span class="muted" title="${hint}">${hint}</span>`;
+    for (const button of list.querySelectorAll('[data-pin]')) {
+      const id = button.dataset.pin;
+      button.onclick = () => openItem(itemById(id));
+      button.oncontextmenu = (e) => {
         e.preventDefault();
-        const from = d.pinned.indexOf(e.dataTransfer.getData('text/moyu-dock'));
-        const to = d.pinned.indexOf(id);
-        if (from < 0 || to < 0 || from === to) return;
-        d.pinned.splice(to, 0, ...d.pinned.splice(from, 1));
-        renderDock();
-        debounceSave();
+        e.stopPropagation();
+        showItemMenu(e.clientX, e.clientY, itemById(id));
       };
-    });
-    dock.onwheel = side ? null : horizontalWheel;
-    dock.oncontextmenu = (e) => {
+      button.ondragstart = (e) => {
+        if (config.desktop.locked) return e.preventDefault();
+        e.dataTransfer.setData('text/moyu-pin', id);
+      };
+    }
+    list.onwheel = horizontalWheel;
+    list.ondragover = (e) => e.preventDefault();
+    list.ondrop = (e) => {
+      const id = e.dataTransfer.getData('text/moyu-pin') || e.dataTransfer.getData('text/moyu-item');
+      if (!id) return;
+      e.stopPropagation();
       e.preventDefault();
-      showDesktopMenu(e.clientX, e.clientY);
+      if (config.desktop.locked || !itemById(id)) return;
+      const pins = config.pinnedIds;
+      const before = pins.indexOf(id);
+      const target = pins.indexOf(e.target.closest('[data-pin]')?.dataset.pin);
+      if (before >= 0 && before === target) return;
+      if (before >= 0) pins.splice(before, 1);
+      pins.splice(target < 0 ? pins.length : target, 0, id);
+      updateFavorites();
+      debounceSave();
     };
-    loadIcons(dock);
-    layoutDesktop();
+    loadIcons(list);
   }
 
   function openSettings() {
-    const tabs = ['appearance', 'dock', 'layout', 'widgets', 'data'];
-    const names = ['外观', '菜单栏', '布局', '组件', '数据'];
+    const tabs = ['appearance', 'layout', 'widgets', 'data'];
+    const names = ['外观', '布局', '组件', '数据'];
     const tabbar =
       '<div class="tabbar">' +
       tabs.map((tab, i) => `<button data-tab="${tab}">${names[i]}</button>`).join('') +
@@ -1224,7 +1228,6 @@
         .forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === tab));
       content.innerHTML = {
         appearance: appearanceSettings,
-        dock: dockSettings,
         layout: layoutSettings,
         widgets: widgetSettings,
         data: dataSettings,
@@ -1272,10 +1275,6 @@
         <div class="form-row"><label for="themeName">主题名称</label><input id="themeName" value="${escAttr(bg.themeName || '')}" /></div>
       </div>
       <div class="form-row main-color"><label>主色</label><input id="bgColor" type="color" value="${escAttr(bg.color || '#111827')}" /></div><div class="form-row secondary-color"><label>第二渐变色</label><input id="bgColor2" type="color" value="${escAttr(bg.color2 || '#312e81')}" /></div><div class="form-row"><label>背景模糊（0-30）</label><input id="bgBlur" type="range" min="0" max="30" value="${Number(bg.blur || 0)}" /></div><div class="form-row"><label>暗色遮罩</label><input id="bgOverlay" type="range" min="0" max="0.8" step="0.01" value="${Number(bg.overlay ?? 0.12)}" /></div><div class="form-row wide"><label>本地图片</label><div style="display:flex;gap:8px"><input id="bgImage" value="${escAttr(bg.image || '')}" placeholder="选择图片后自动填充" /><button class="secondary-button" id="chooseBg">选择图片</button></div></div><div class="form-row wide"><button class="secondary-button" id="resetBg">恢复默认背景</button></div></div>`;
-  }
-  function dockSettings() {
-    const d = config.dock;
-    return `<div class="settings-grid"><div class="form-row"><label>菜单栏位置</label><select id="dockPosition"><option value="bottom" ${d.position === 'bottom' ? 'selected' : ''}>底部</option><option value="left" ${d.position === 'left' ? 'selected' : ''}>左侧</option><option value="right" ${d.position === 'right' ? 'selected' : ''}>右侧</option></select></div><div class="form-row"><label>高度</label><input id="dockHeight" type="range" min="48" max="110" value="${d.height || 68}" /></div><div class="form-row"><label>透明度</label><input id="dockOpacity" type="range" min="0.35" max="1" step="0.01" value="${d.opacity ?? 0.86}" /></div><div class="form-row"><label>圆角</label><input id="dockRadius" type="range" min="0" max="35" value="${d.radius ?? 20}" /></div><div class="switch-row wide"><span>显示菜单栏</span><input id="dockVisible" type="checkbox" ${d.visible ? 'checked' : ''} /></div><div class="form-help wide">右键菜单栏可以添加项目、锁定布局、重载桌面和退出软件。</div></div>`;
   }
   function layoutSettings() {
     const d = config.desktop;
@@ -1376,28 +1375,6 @@
         openSettings();
       });
     }
-    if (tab === 'dock') {
-      on('dockPosition', 'change', (e) => {
-        config.dock.position = e.target.value;
-        renderDock();
-      });
-      on('dockHeight', 'input', (e) => {
-        config.dock.height = e.target.value;
-        renderDock();
-      });
-      on('dockOpacity', 'input', (e) => {
-        config.dock.opacity = e.target.value;
-        renderDock();
-      });
-      on('dockRadius', 'input', (e) => {
-        config.dock.radius = e.target.value;
-        renderDock();
-      });
-      on('dockVisible', 'change', (e) => {
-        config.dock.visible = e.target.checked;
-        renderDock();
-      });
-    }
     if (tab === 'layout') {
       on('layoutType', 'change', (e) => {
         config.desktop.layout = e.target.value;
@@ -1413,6 +1390,7 @@
       });
       on('locked', 'change', (e) => {
         config.desktop.locked = e.target.checked;
+        updateFavorites();
         layoutDesktop();
       });
     }
@@ -1446,19 +1424,15 @@
     explorer.close();
     searchQuery = '';
     pageIndex = 0;
-    ensureWidgets();
+    upgradeAppearance();
     applyBackground();
     renderWidgets();
-    renderDock();
   }
   function clearSearch() {
     setQuery('');
   }
   appRoot.addEventListener('contextmenu', (e) => {
-    if (
-      e.defaultPrevented ||
-      e.target.closest('.widget,.desktop-item,.explorer,.dock,.context-menu,.desktop-edge')
-    )
+    if (e.defaultPrevented || e.target.closest('.widget,.desktop-item,.explorer,.context-menu,.desktop-edge'))
       return;
     e.preventDefault();
     showDesktopMenu(e.clientX, e.clientY);
@@ -1468,7 +1442,7 @@
     selectedId = null;
     desktopItems.querySelector('.selected')?.classList.remove('selected');
   });
-  // Accept files in the outer margins too, including the very top of the window.
+  // Accept files in the outer margins too, including both window edges.
   const desktopDrop = (target) => target === appRoot || desktop.contains(target);
   appRoot.addEventListener('dragover', (e) => {
     if (desktopDrop(e.target)) e.preventDefault();
@@ -1481,8 +1455,9 @@
     const item = itemById(id);
     const target = itemById(e.target.closest('.desktop-item')?.dataset.id);
     const folder = target?.type === 'folder' && target.id !== id ? target : null;
-    const x = Math.max(0, Math.round(e.clientX - rect.left - 46));
-    const y = Math.max(0, Math.round(e.clientY - rect.top - 42));
+    const { w, h } = desktopLayout.iconDimensions(config.desktop);
+    const x = clamp(Math.round(e.clientX - rect.left - w / 2), 0, desktop.clientWidth - w);
+    const y = clamp(Math.round(e.clientY - rect.top - h / 2), 0, desktop.clientHeight - h);
     const position = { x, y, placedAt: Date.now() };
     if (item && !config.desktop.locked) {
       if (folder && item.type !== 'folder') {

@@ -1,4 +1,4 @@
-// Coordinates are local to the work area, starting at the top edge and excluding the Dock.
+// Coordinates are local to the work area, which spans the full window height.
 const desktopLayout = (() => {
   const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
   function intersects(a, b, gap = 0) {
@@ -19,27 +19,36 @@ const desktopLayout = (() => {
     const col = Math.floor(clamp(width * (mode === 'workbench' ? 0.29 : 0.227), 218, 374));
     const panelWidth = Math.min(2 * col + gap, width - 144);
     const half = Math.floor((panelWidth - gap) / 2);
-    // These are independent widgets. Only their initial positions share a row.
-    const utilities = ['profile', 'search', 'add', 'settings'].filter((type) =>
-      visible.some((w) => w.type === type)
-    );
-    const actionSize = Math.round(clamp(Math.min(width * 0.044, height / 11), 46, 64));
-    const extra = utilities.length ? actionSize + gap : 0;
-    const margin = Math.round(clamp((height - 390) / 8, 0, 20));
-    const innerHeight = Math.min(height - extra - margin, Math.round(clamp(width * 0.5, 540, 770)));
-    const top = Math.max(margin, Math.round((height - innerHeight - extra) * 0.32));
-    const rows = [
-      ['clock', 'todo'],
-      ['calendar', 'note'],
-      ['recent', 'system', 'date'],
-    ].map((group) => group.filter((t) => visible.some((w) => w.type === t)));
-    const footer = rows[2].length ? Math.round(clamp(innerHeight * 0.153, 66, 114)) : 0;
-    const main = innerHeight - (footer ? footer + gap : 0);
+    const shown = new Set(visible.map((w) => w.type));
+    const active = (types) => types.filter((type) => shown.has(type));
+    const fields = active(['profile', 'search']);
+    const actions = active(['add', 'newFolder', 'todoLauncher', 'noteLauncher', 'settings']);
+    const toolGap = Math.round(clamp(gap * 0.65, 8, 14));
+    const toolCount = fields.length + actions.length;
+    const textWidth = (shown.has('profile') ? 116 : 0) + (shown.has('search') ? 166 : 0);
+    const available = panelWidth - Math.max(0, toolCount - 1) * toolGap;
+    const wrap = textWidth + actions.length * 44 > available;
+    const preferred = Math.round(clamp(Math.min(width * 0.044, height / 11), 46, 64));
+    const actionSize =
+      wrap || !actions.length
+        ? preferred
+        : Math.min(preferred, Math.floor((available - textWidth) / actions.length));
+    const toolHeight = (wrap ? actionSize + toolGap : 0) + (toolCount ? actionSize + gap : 0);
+
+    const rows = [active(['clock', 'todo']), active(['calendar', 'note'])];
+    const cards = active(['recent', 'favorites', 'system', 'date']);
+    const split = cards.length === 4 && panelWidth < 630 && height >= 450;
+    const footerRows = split ? [cards.slice(0, 2), cards.slice(2)] : cards.length ? [cards] : [];
+    const margin = Math.round(clamp((height - 490) / 10, 0, 20));
+    const innerHeight = Math.min(height - toolHeight - margin * 2, Math.round(clamp(width * 0.5, 540, 770)));
+    const top = Math.max(margin, Math.round((height - innerHeight - toolHeight) * 0.32));
+    const footer = Math.round(clamp(innerHeight * (split ? 0.13 : 0.153), 66, 114));
+    const main = innerHeight - footerRows.length * (footer + gap);
     const boxes = {};
     const put = (type, x, y, w, h) => {
       boxes[type] = { type, x, y, w, h };
     };
-    for (const [i, group] of rows.slice(0, 2).entries()) {
+    for (const [i, group] of rows.entries()) {
       const x = rows[0].length ? i * (half + gap) : 0;
       const high = Math.round(i === 0 ? main * 0.37 : main * 0.56);
       if (group.length === 2) {
@@ -50,28 +59,34 @@ const desktopLayout = (() => {
         put(single, x, top, half, single === 'clock' ? high : Math.round(main * 0.64));
       }
     }
-    const bottom = Math.max(top, ...Object.values(boxes).map((b) => b.y + b.h));
-    const footerY = bottom > top ? bottom + gap : top;
-    const footerWidth = Math.min(
-      width - 144,
-      Math.max(panelWidth, 150 * rows[2].length + (rows[2].length - 1) * gap)
-    );
-    const cell = Math.floor((footerWidth + gap) / Math.max(1, rows[2].length)) - gap;
-    rows[2].forEach((type, i) => put(type, i * (cell + gap), footerY, cell, footer));
-    // Fit both text fields and both square actions even on a narrow display.
-    const contentBottom = Math.max(top, ...Object.values(boxes).map((b) => b.y + b.h));
-    const toolY = contentBottom > top ? contentBottom + gap : top;
-    const available =
-      panelWidth -
-      (utilities.length - 1) * gap -
-      utilities.filter((t) => t === 'add' || t === 'settings').length * actionSize;
-    const profileWidth = Math.min(240, Math.round(available * (utilities.includes('search') ? 0.4 : 0.65)));
-    const searchWidth = Math.min(380, available - (utilities.includes('profile') ? profileWidth : 0));
-    let toolX = 0;
-    for (const type of utilities) {
-      const w = type === 'profile' ? profileWidth : type === 'search' ? searchWidth : actionSize;
-      put(type, toolX, toolY, w, actionSize);
-      toolX += w + gap;
+    // The lower cards and launchers only share initial coordinates. They never
+    // reserve a strip across the desktop and can all move independently.
+    const below = () =>
+      Object.keys(boxes).length ? Math.max(...Object.values(boxes).map((b) => b.y + b.h)) + gap : top;
+    for (const row of footerRows) {
+      const y = below();
+      const span = Math.min(width - 144, Math.max(panelWidth, row.length * 150 + (row.length - 1) * gap));
+      const cell = Math.floor((span + gap) / row.length) - gap;
+      row.forEach((type, i) => put(type, i * (cell + gap), y, cell, footer));
+    }
+    let y = below(),
+      x = 0;
+    const fieldSpace = wrap ? panelWidth - (fields.length - 1) * toolGap : available - actions.length * actionSize;
+    for (const type of fields) {
+      const w =
+        type === 'profile'
+          ? Math.min(240, Math.round(fieldSpace * (fields.length === 2 ? 0.41 : 1)))
+          : Math.min(380, fieldSpace - (boxes.profile?.w || 0));
+      put(type, x, y, w, actionSize);
+      x += w + toolGap;
+    }
+    if (wrap) {
+      y += actionSize + toolGap;
+      x = Math.floor((panelWidth - actions.length * actionSize - (actions.length - 1) * toolGap) / 2);
+    }
+    for (const type of actions) {
+      put(type, x, y, actionSize, actionSize);
+      x += actionSize + toolGap;
     }
     return boxes;
   }
@@ -88,6 +103,10 @@ const desktopLayout = (() => {
     search: [152, 44],
     add: [44, 44],
     settings: [44, 44],
+    newFolder: [44, 44],
+    todoLauncher: [44, 44],
+    noteLauncher: [44, 44],
+    favorites: [150, 66],
   };
   const spacing = 8;
   const magnets = 12;
@@ -242,12 +261,20 @@ const desktopLayout = (() => {
     return boxes;
   }
 
-  function itemLayout(items, settings, width, height, widgets) {
+  function iconDimensions(settings) {
     const size = Math.round(clamp(Number(settings.iconSize) || 74, 50, 110) * 0.78);
     const w = Math.max(96, size + 32);
     const h = size + (settings.showLabels ? 42 : 18);
+    return { size, w, h };
+  }
+  function itemLayout(items, settings, width, height, widgets) {
+    const { size, w, h } = iconDimensions(settings);
     const slots = [];
-    for (let y = 0; y + h <= height; y += h + 10) {
+    // Share the leftover pixels between rows so the bottom grid row can
+    // sit flush with the lower edge, even at fractional display scales.
+    const rowCount = Math.floor((height + 10) / (h + 10));
+    for (let row = 0; row < rowCount; row++) {
+      const y = rowCount === 1 ? 0 : Math.round((row * (height - h)) / (rowCount - 1));
       for (let x = width - w; x >= 0; x -= w + 12) {
         const slot = { x, y, w, h };
         if (!widgets.some((b) => intersects(slot, b, 8))) slots.push(slot);
@@ -306,6 +333,6 @@ const desktopLayout = (() => {
     for (const page of pages) page.sort((a, b) => order.get(a.item) - order.get(b.item));
     return { size, pages };
   }
-  return { clamp, intersects, widgetLayout, itemLayout, moveWidget, resizeWidget, minimum };
+  return { clamp, intersects, widgetLayout, itemLayout, moveWidget, resizeWidget, minimum, iconDimensions };
 })();
 if (typeof module !== 'undefined') module.exports = desktopLayout;

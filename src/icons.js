@@ -1,6 +1,7 @@
 // Consistent two-pixel line icons independent of system emoji/font coverage.
 const glyph = (() => {
   const paths = {
+    favorites: 'm12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9Z',
     profile: 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-1a8 6 0 0 1 16 0v1',
     add: 'M5 12h14M12 5v14',
     close: 'M6 6l12 12M6 18 18 6',
@@ -37,6 +38,8 @@ const glyph = (() => {
     check: 'm5 12 5 5L20 7',
     trash: 'M4 6h16m-14 0 1 15h10l1-15m-9 0V3h6v3m-5 4v7m4-7v7',
   };
+  paths.todoLauncher = paths.todo;
+  paths.noteLauncher = paths.note;
   return (name) =>
     '<svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
     (paths[name] || paths.file) +

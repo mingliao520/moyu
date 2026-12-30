@@ -20,7 +20,7 @@ fs.writeFileSync(
     note: '原有内容',
     widgets: [{ type: 'calendar', id: 'calendar', x: 580, y: 26, w: 245, h: 175, visible: true }],
     background: { type: 'color', color: '#102030' },
-    dock: { visible: false },
+    dock: { visible: true, position: 'bottom', pinned: ['link', 'virtual', 'missing', 'link'] },
   })
 );
 const timeout = setTimeout(() => {
@@ -44,6 +44,40 @@ app.on('web-contents-created', (_event, contents) => {
       })()`);
       assert.ok(result[0] >= 28 && result[0] <= 31);
       assert.deepEqual(result.slice(1), [true, true, '原有内容']);
+      const shortcuts = await contents.executeJavaScript(`(() => {
+        const find=selector=>document.querySelector(selector);
+        const pins=()=>Array.from(document.querySelectorAll('.favorites [data-pin]'),button=>button.dataset.pin);
+        const result=[!find('#dock'),find('#desktop').getBoundingClientRect().bottom===innerHeight,pins()];
+        const transfer=new DataTransfer();
+        transfer.setData('text/moyu-pin','link');
+        find('[data-pin="virtual"]').dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));
+        result.push(pins());
+        find('#newFolderButton').click();
+        result.push(!!find('#folderName'));
+        find('#modalClose').click();
+        find('.todo .widget-hide').click();
+        find('#todoLauncherButton').click();
+        result.push(document.activeElement.className);
+        find('.note .widget-collapse').click();
+        find('#noteLauncherButton').click();
+        result.push(document.activeElement.className,find('.note-area').value);
+        const dataTransfer=new DataTransfer();
+        dataTransfer.setData('text/moyu-item','virtual');
+        find('#desktopItems').dispatchEvent(new DragEvent('drop',{clientX:1150,clientY:innerHeight-1,dataTransfer,bubbles:true,cancelable:true}));
+        result.push(find('.desktop-item').getBoundingClientRect().bottom===innerHeight);
+        return result;
+      })()`);
+      assert.deepEqual(shortcuts, [
+        true,
+        true,
+        ['link', 'virtual'],
+        ['virtual', 'link'],
+        true,
+        'todo-input',
+        'note-area',
+        '原有内容',
+        true,
+      ]);
       const utilities = await contents.executeJavaScript(`(() => {
         const find = selector => document.querySelector(selector);
         const shortcut = key => document.dispatchEvent(new KeyboardEvent('keydown',{key, ctrlKey:true}));
@@ -73,7 +107,7 @@ app.on('web-contents-created', (_event, contents) => {
         values.push(!!find('#settingsButton'));
         return values;
       })()`);
-      assert.deepEqual(utilities, [0, 4, 0, 'link', true, 'virtual', 'searchInput', '', true, true]);
+      assert.deepEqual(utilities, [0, 7, 0, 'link', true, 'virtual', 'searchInput', '', true, true]);
       const explorer = await contents.executeJavaScript(`(() => {
         const find = selector=>document.querySelector(selector);
         find('.desktop-item[data-id="virtual"]').click();
@@ -158,14 +192,15 @@ app.once('will-quit', () => {
     config.settings.username !== '小鱼 <OK>' ||
     config.note !== '原有内容，退出前输入' ||
     config.background.color !== '#102030' ||
-    config.dock.visible !== false
+    config.dock !== undefined ||
+    config.pinnedIds.join(',') !== 'virtual,link'
   ) {
     console.error('Config not saved correctly');
     app.exit(1);
     return;
   }
   console.log(
-    'PASS: top drops, search, utility widgets, legacy config, username, collection browser, widget gallery, resize, collapse, restore, calendar, note, save and quit'
+    'PASS: edge drops, launcher widgets, pin migration and reordering, search, legacy config, username, collection browser, widget gallery, resize, collapse, restore, calendar, note, save and quit'
   );
 });
 process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }));

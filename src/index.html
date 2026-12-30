@@ -22,7 +22,6 @@
       <button class="hidden" id="restoreExplorer" title="还原文件夹" aria-label="还原文件夹" data-glyph="folder"></button>
       <nav id="pageIndicator" class="page-indicator hidden" aria-label="桌面分页"></nav>
     </aside>
-    <nav id="dock" class="dock" aria-label="快捷菜单"></nav>
     <section id="explorer" class="explorer hidden" role="dialog" aria-label="收纳文件夹"></section>
     <div id="contextMenu" class="context-menu hidden"></div>
   </main>
@@ -50,6 +49,15 @@
   </template>
   <template id="addTemplate">
     <button class="utility-handle" id="addButton" title="添加项目，拖动可移动" aria-label="添加项目" data-glyph="add"></button>
+  </template>
+  <template id="newFolderTemplate">
+    <button class="utility-handle" id="newFolderButton" title="新建文件夹，拖动可移动" aria-label="新建文件夹" data-glyph="newFolder"></button>
+  </template>
+  <template id="todoLauncherTemplate">
+    <button class="utility-handle" id="todoLauncherButton" title="打开待办事项，拖动可移动" aria-label="打开待办事项" data-glyph="todo"></button>
+  </template>
+  <template id="noteLauncherTemplate">
+    <button class="utility-handle" id="noteLauncherButton" title="打开快速笔记，拖动可移动" aria-label="打开快速笔记" data-glyph="note"></button>
   </template>
   <template id="settingsTemplate">
     <button class="utility-handle" id="settingsButton" title="打开设置，拖动可移动" aria-label="打开设置" data-glyph="settings"></button>
