@@ -1,4 +1,4 @@
-// Coordinates are local to the work area, excluding the toolbar and Dock.
+// Coordinates are local to the work area, starting at the top edge and excluding the Dock.
 const desktopLayout = (() => {
   const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
   function intersects(a, b, gap = 0) {
@@ -19,8 +19,15 @@ const desktopLayout = (() => {
     const col = Math.floor(clamp(width * (mode === 'workbench' ? 0.29 : 0.227), 218, 374));
     const panelWidth = Math.min(2 * col + gap, width - 144);
     const half = Math.floor((panelWidth - gap) / 2);
-    const innerHeight = Math.min(height, Math.round(clamp(width * 0.5, 540, 770)));
-    const top = Math.round((height - innerHeight) * 0.32);
+    // These are independent widgets. Only their initial positions share a row.
+    const utilities = ['profile', 'search', 'add', 'settings'].filter((type) =>
+      visible.some((w) => w.type === type)
+    );
+    const actionSize = Math.round(clamp(Math.min(width * 0.044, height / 11), 46, 64));
+    const extra = utilities.length ? actionSize + gap : 0;
+    const margin = Math.round(clamp((height - 390) / 8, 0, 20));
+    const innerHeight = Math.min(height - extra - margin, Math.round(clamp(width * 0.5, 540, 770)));
+    const top = Math.max(margin, Math.round((height - innerHeight - extra) * 0.32));
     const rows = [
       ['clock', 'todo'],
       ['calendar', 'note'],
@@ -51,6 +58,21 @@ const desktopLayout = (() => {
     );
     const cell = Math.floor((footerWidth + gap) / Math.max(1, rows[2].length)) - gap;
     rows[2].forEach((type, i) => put(type, i * (cell + gap), footerY, cell, footer));
+    // Fit both text fields and both square actions even on a narrow display.
+    const contentBottom = Math.max(top, ...Object.values(boxes).map((b) => b.y + b.h));
+    const toolY = contentBottom > top ? contentBottom + gap : top;
+    const available =
+      panelWidth -
+      (utilities.length - 1) * gap -
+      utilities.filter((t) => t === 'add' || t === 'settings').length * actionSize;
+    const profileWidth = Math.min(240, Math.round(available * (utilities.includes('search') ? 0.4 : 0.65)));
+    const searchWidth = Math.min(380, available - (utilities.includes('profile') ? profileWidth : 0));
+    let toolX = 0;
+    for (const type of utilities) {
+      const w = type === 'profile' ? profileWidth : type === 'search' ? searchWidth : actionSize;
+      put(type, toolX, toolY, w, actionSize);
+      toolX += w + gap;
+    }
     return boxes;
   }
 
@@ -62,6 +84,10 @@ const desktopLayout = (() => {
     note: [176, 98],
     recent: [150, 66],
     system: [150, 66],
+    profile: [108, 44],
+    search: [152, 44],
+    add: [44, 44],
+    settings: [44, 44],
   };
   const spacing = 8;
   const magnets = 12;
@@ -231,8 +257,7 @@ const desktopLayout = (() => {
     if (!slots.length) return null;
     const pages = [[]];
     const occupied = (box, page) => page.some((b) => intersects(b, box, 2));
-    for (const item of items) {
-      const page = pages[pages.length - 1];
+    function chooseSlot(item, page) {
       const positioned = Number.isFinite(item.x) && Number.isFinite(item.y);
       const target = positioned ? { x: clamp(item.x, 0, width - w), y: clamp(item.y, 0, height - h), w, h } : null;
       let slot;
@@ -253,12 +278,32 @@ const desktopLayout = (() => {
           if (d === 0) break;
         }
       }
-      if (!slot) {
-        pages.push([]);
-        slot = slots[0];
-      }
-      pages[pages.length - 1].push({ ...slot, item });
+      return slot;
     }
+    // Resolve intentional drops before automatically filled cells. Only reorder
+    // within a page so dragging an icon on a later page cannot send it to page 1.
+    const priority = (item) =>
+      Number.isFinite(item.x) && Number.isFinite(item.y)
+        ? Number.isFinite(item.placedAt)
+          ? item.placedAt
+          : 0
+        : -1;
+    const order = new Map(items.map((item, index) => [item, index]));
+    for (let start = 0; start < items.length; start += slots.length) {
+      const batch = items.slice(start, start + slots.length);
+      batch.sort((a, b) => priority(b) - priority(a));
+      for (const item of batch) {
+        const page = pages[pages.length - 1];
+        let slot = chooseSlot(item, page);
+        if (!slot) {
+          pages.push([]);
+          slot = chooseSlot(item, pages[pages.length - 1]);
+        }
+        pages[pages.length - 1].push({ ...slot, item });
+      }
+    }
+    // Preserve the tab order used by keyboard navigation.
+    for (const page of pages) page.sort((a, b) => order.get(a.item) - order.get(b.item));
     return { size, pages };
   }
   return { clamp, intersects, widgetLayout, itemLayout, moveWidget, resizeWidget, minimum };

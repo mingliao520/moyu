@@ -1,6 +1,7 @@
 // Consistent two-pixel line icons independent of system emoji/font coverage.
 const glyph = (() => {
   const paths = {
+    profile: 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-1a8 6 0 0 1 16 0v1',
     add: 'M5 12h14M12 5v14',
     close: 'M6 6l12 12M6 18 18 6',
     hide: 'M5 12h14',

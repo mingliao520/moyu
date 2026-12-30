@@ -11,7 +11,7 @@ const defaultConfig = {
   dock: { visible: true, position: 'bottom', height: 68, opacity: 0.86, radius: 20, blur: 22, color: '#111827', pinned: [] },
   desktop: { mode: 'desktop', layout: 'grid', iconSize: 74, showLabels: true, locked: false, page: 0, pages: 1 },
   background: { type: 'twilight', color: '#111827', color2: '#312e81', image: '', fit: 'cover', blur: 0, opacity: 1, overlay: 0.12, themeName: '暮色山湖' },
-  widgets: ['clock', 'todo', 'note', 'calendar', 'recent', 'system', 'date'].map(type => ({
+  widgets: ['clock', 'todo', 'note', 'calendar', 'recent', 'system', 'date', 'profile', 'search', 'add', 'settings'].map(type => ({
     id: type, type, visible: !['date', 'system'].includes(type), opacity: .86
   })),
   todos: [],
@@ -85,7 +85,7 @@ function createWindow() {
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if ((input.key === 'F4' && input.alt) || (input.key === 'w' && (input.control || input.meta))) {
       event.preventDefault();
-      mainWindow.webContents.send('app:notice', '请点击右上角设置 → 关闭软件，或右键菜单栏退出');
+      mainWindow.webContents.send('app:notice', '请在设置中选择“关闭软件”，或右键桌面选择“退出软件”');
     }
   });
   mainWindow.on('close', (event) => {

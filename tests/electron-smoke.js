@@ -44,6 +44,36 @@ app.on('web-contents-created', (_event, contents) => {
       })()`);
       assert.ok(result[0] >= 28 && result[0] <= 31);
       assert.deepEqual(result.slice(1), [true, true, '原有内容']);
+      const utilities = await contents.executeJavaScript(`(() => {
+        const find = selector => document.querySelector(selector);
+        const shortcut = key => document.dispatchEvent(new KeyboardEvent('keydown',{key, ctrlKey:true}));
+        const hide = selector => {
+          find(selector).dispatchEvent(new MouseEvent('contextmenu',{clientX:500,clientY:400,bubbles:true,cancelable:true}));
+          Array.from(document.querySelectorAll('#contextMenu button')).find(b=>b.textContent==='隐藏组件').click();
+        };
+        const values = [find('#desktop').getBoundingClientRect().top,document.querySelectorAll('.widget.utility').length];
+        const dataTransfer = new DataTransfer();
+        dataTransfer.setData('text/moyu-item','virtual');
+        find('#desktopItems').dispatchEvent(new DragEvent('drop',{clientX:960,clientY:1,dataTransfer,bubbles:true,cancelable:true}));
+        values.push(find('.desktop-item').getBoundingClientRect().top);
+        const input = find('#searchInput');
+        input.value = '快速';
+        input.dispatchEvent(new Event('input'));
+        values.push(find('.desktop-item').dataset.id);
+        hide('#searchInput');
+        values.push(!find('#searchInput'),find('.desktop-item').dataset.id);
+        shortcut('k');
+        values.push(document.activeElement.id,find('#searchInput').value);
+        hide('#settingsButton');
+        shortcut(',');
+        values.push(!!find('#username'));
+        find('[data-tab="widgets"]').click();
+        find('[data-widget="settings"]').click();
+        find('#modalClose').click();
+        values.push(!!find('#settingsButton'));
+        return values;
+      })()`);
+      assert.deepEqual(utilities, [0, 4, 0, 'link', true, 'virtual', 'searchInput', '', true, true]);
       const explorer = await contents.executeJavaScript(`(() => {
         const find = selector=>document.querySelector(selector);
         find('.desktop-item[data-id="virtual"]').click();
@@ -121,6 +151,10 @@ app.once('will-quit', () => {
   const config = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (
     !config.widgets.some((w) => w.type === 'date' && w.visible && !w.collapsed && w.size?.w > 0) ||
+    config.items.find((item) => item.id === 'virtual')?.y !== 0 ||
+    !['profile', 'search', 'add', 'settings'].every((type) =>
+      config.widgets.some((w) => w.type === type && w.visible)
+    ) ||
     config.settings.username !== '小鱼 <OK>' ||
     config.note !== '原有内容，退出前输入' ||
     config.background.color !== '#102030' ||
@@ -131,7 +165,7 @@ app.once('will-quit', () => {
     return;
   }
   console.log(
-    'PASS: legacy config, username, collection browser, widget gallery, resize, collapse, restore, calendar, note, save and quit'
+    'PASS: top drops, search, utility widgets, legacy config, username, collection browser, widget gallery, resize, collapse, restore, calendar, note, save and quit'
   );
 });
 process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }));

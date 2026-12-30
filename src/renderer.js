@@ -38,6 +38,10 @@
     note: '快速笔记',
     recent: '最近打开',
     system: '系统信息',
+    profile: '个人名片',
+    search: '搜索框',
+    add: '添加项目',
+    settings: '设置',
   };
   const appRoot = $('app');
   const indicator = $('pageIndicator');
@@ -47,9 +51,12 @@
   let busy = false;
   let monthOffset = 0;
   let saveQueue = Promise.resolve();
-  document.querySelectorAll('[data-glyph]').forEach((el) => {
-    el.innerHTML = glyph(el.dataset.glyph);
-  });
+  function fillGlyphs(root) {
+    root.querySelectorAll('[data-glyph]').forEach((el) => {
+      el.innerHTML = glyph(el.dataset.glyph);
+    });
+  }
+  fillGlyphs(document);
 
   function saveNow() {
     clearTimeout(saveTimer);
@@ -187,7 +194,7 @@
       const box = boxes.find((b) => b.type === el.dataset.type);
       if (box) setRect(el, box);
     });
-    $('modeName').textContent = config.desktop.mode === 'workbench' ? '工作台' : '我的桌面';
+    if ($('modeName')) $('modeName').textContent = config.desktop.mode === 'workbench' ? '工作台' : '我的桌面';
     renderDesktop();
   }
 
@@ -263,7 +270,7 @@
     if (!items.length && q && width - start < 258) empty.style.left = width - 70 + 'px';
     indicator.classList.toggle('hidden', pages.length === 1);
     indicator.innerHTML = `<button aria-label="上一页" ${pageIndex ? '' : 'disabled'}>${glyph('left')}</button>
-      <span>${pageIndex + 1} / ${pages.length}</span>
+      <span aria-label="第 ${pageIndex + 1} 页，共 ${pages.length} 页">${pageIndex + 1}<span>${pages.length}</span></span>
       <button aria-label="下一页" ${pageIndex + 1 < pages.length ? '' : 'disabled'}>${glyph('right')}</button>`;
     indicator.firstElementChild.onclick = () => {
       pageIndex--;
@@ -389,6 +396,7 @@
       { label: '添加项目', run: openAddItem },
       { label: '新建文件夹', run: openNewFolder },
       { label: '添加组件', run: () => widgetGallery(x, y) },
+      { label: '搜索项目', run: focusSearch },
       { label: '打开设置', run: openSettings },
       { label: config.desktop.mode === 'desktop' ? '切换工作台模式' : '切换桌面模式', run: toggleMode },
       {
@@ -558,11 +566,7 @@
               ? '功能标识'
               : '路径或网址';
       $('newTarget').placeholder =
-        type === 'internal'
-          ? 'clock、date、note、calendar、todo、recent 或 system'
-          : type === 'url'
-            ? 'https://…'
-            : '选择路径';
+        type === 'internal' ? '例如 search、note、calendar 或 todo' : type === 'url' ? 'https://…' : '选择路径';
     });
     $('chooseTarget').addEventListener('click', async () => {
       const type = $('newType').value;
@@ -660,9 +664,54 @@
     );
   }
 
+  function focusSearch() {
+    hideMenu();
+    if (explorer.visible()) explorer.minimize();
+    openInternal('search');
+    $('searchInput').select();
+  }
+  function setQuery(value) {
+    searchQuery = value;
+    pageIndex = 0;
+    const input = $('searchInput');
+    if (input) {
+      if (input.value !== value) input.value = value;
+      $('clearSearch').classList.toggle('hidden', !value);
+    }
+    renderDesktop();
+  }
+  function renderUtility(body, type, template) {
+    body.append(template.content.cloneNode(true));
+    fillGlyphs(body);
+    const action = body.querySelector('.utility-handle');
+    if (type === 'search') {
+      const input = body.querySelector('input');
+      input.value = searchQuery;
+      input.oninput = () => setQuery(input.value);
+      action.onclick = () => input.select();
+      const clear = body.querySelector('#clearSearch');
+      clear.classList.toggle('hidden', !searchQuery);
+      clear.onclick = () => {
+        clearSearch();
+        input.focus();
+      };
+    } else if (type === 'profile') {
+      action.onclick = () => {
+        openSettings();
+        $('username').select();
+      };
+    } else action.onclick = type === 'settings' ? openSettings : openAddItem;
+  }
+
   let todoDraft = '';
   function renderWidgets() {
     cancelWidgetGesture?.();
+    const search = config.widgets.find((w) => w.type === 'search');
+    // A hidden search field must never leave the desktop silently filtered.
+    if (searchQuery && (search.visible === false || search.collapsed)) {
+      searchQuery = '';
+      pageIndex = 0;
+    }
     todoDraft = widgets.querySelector('.todo-input')?.value ?? todoDraft;
     widgets.replaceChildren();
     for (const widget of config.widgets.filter((w) => w.visible !== false)) {
@@ -685,7 +734,11 @@
         <span class="widget-grip" role="button" tabindex="0" aria-label="调整${titles[type]}大小" title="拖动调整大小，或使用方向键"></span>`;
       const body = el.querySelector('.widget-body');
       const tools = el.querySelector('.widget-tools');
-      if (type === 'clock') {
+      const template = $(type + 'Template');
+      if (template) {
+        el.classList.add('utility');
+        renderUtility(body, type, template);
+      } else if (type === 'clock') {
         body.innerHTML = '<div class="clock-time"></div><div class="clock-date"></div>';
       } else if (type === 'date') {
         body.innerHTML =
@@ -735,6 +788,7 @@
       widgets.appendChild(el);
       makeWidgetDraggable(el, widget);
     }
+    renderUsername();
     renderTodoList();
     renderCalendar();
     updateClock();
@@ -853,6 +907,10 @@
       note: '随手记录，自动保存',
       recent: '快速访问最近的项目',
       system: '版本与系统信息',
+      profile: '用户名与桌面模式',
+      search: '搜索项目 · Ctrl K',
+      add: '添加文件、目录或网址',
+      settings: '外观、布局与退出',
     };
     const cards = config.widgets
       .map((w) => {
@@ -888,6 +946,10 @@
             calendar: [278, 258],
             note: [270, 190],
             todo: [268, 230],
+            profile: [192, 56],
+            search: [274, 56],
+            add: [56, 56],
+            settings: [56, 56],
           };
           const [width, height] = sizes[w.type];
           w.size = { w: width, h: height };
@@ -909,7 +971,7 @@
       if (old.x === box.x && old.y === box.y && old.w === box.w && old.h === box.h) continue;
       const w = config.widgets.find((w) => w.type === box.type);
       w.position = { x: box.x / width, y: box.y / height };
-      if (box.type === resized) w.size = { w: box.w, h: box.h };
+      if (box.type === resized || (!w.collapsed && $(box.type + 'Template'))) w.size = { w: box.w, h: box.h };
     }
     // A smaller display can temporarily substitute responsive sizes. If a user
     // edits that layout, keep the previewed positions even after the next render.
@@ -929,7 +991,7 @@
     debounceSave();
   }
   function showWidgetMenu(e, widget) {
-    if (e.target.closest('textarea,input')) return;
+    if (widget.type !== 'search' && e.target.closest('textarea,input')) return;
     e.preventDefault();
     const size = (factor) => {
       const box = boxes.find((b) => b.type === widget.type);
@@ -972,9 +1034,32 @@
     el.oncontextmenu = (e) => showWidgetMenu(e, widget);
     const grip = el.querySelector('.widget-grip');
     const header = el.querySelector('.widget-header');
+    const action = el.querySelector('.utility-handle');
+    // A drag starting on a launcher must not also click it on release.
+    let dragged = false;
+    if (action) {
+      action.onpointerdown = begin;
+      action.addEventListener(
+        'click',
+        (e) => {
+          if (dragged && e.detail > 0) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+          }
+          dragged = false;
+        },
+        true
+      );
+    }
     function begin(e) {
+      dragged = false;
       const sizing = e.currentTarget === grip;
-      if (e.button !== 0 || !e.isPrimary || config.desktop.locked || (!sizing && e.target.closest('button')))
+      if (
+        e.button !== 0 ||
+        !e.isPrimary ||
+        config.desktop.locked ||
+        (e.currentTarget === header && e.target.closest('button'))
+      )
         return;
       e.preventDefault();
       hideMenu();
@@ -1005,6 +1090,7 @@
           dy = event.clientY - e.clientY;
         if (Math.abs(dx) + Math.abs(dy) < 3 && !preview.isConnected) return;
         if (!preview.isConnected) {
+          dragged = true;
           widgets.appendChild(preview);
           el.classList.add('dragging');
         }
@@ -1167,6 +1253,7 @@
   }
   function renderUsername() {
     const label = $('displayName');
+    if (!label) return;
     const name = config.settings.username || '用户';
     label.textContent = name;
     label.title = name;
@@ -1357,22 +1444,20 @@
 
   function renderAll() {
     explorer.close();
-    renderUsername();
+    searchQuery = '';
+    pageIndex = 0;
     ensureWidgets();
     applyBackground();
     renderWidgets();
     renderDock();
   }
   function clearSearch() {
-    $('searchInput').value = searchQuery = '';
-    $('clearSearch').classList.add('hidden');
-    pageIndex = 0;
-    renderDesktop();
+    setQuery('');
   }
   appRoot.addEventListener('contextmenu', (e) => {
     if (
       e.defaultPrevented ||
-      e.target.closest('.widget,.desktop-item,.explorer,.dock,.context-menu,.top-actions,.page-indicator')
+      e.target.closest('.widget,.desktop-item,.explorer,.dock,.context-menu,.desktop-edge')
     )
       return;
     e.preventDefault();
@@ -1383,39 +1468,36 @@
     selectedId = null;
     desktopItems.querySelector('.selected')?.classList.remove('selected');
   });
-  desktop.addEventListener('dragover', (e) => e.preventDefault());
-  desktop.addEventListener('drop', async (e) => {
+  // Accept files in the outer margins too, including the very top of the window.
+  const desktopDrop = (target) => target === appRoot || desktop.contains(target);
+  appRoot.addEventListener('dragover', (e) => {
+    if (desktopDrop(e.target)) e.preventDefault();
+  });
+  appRoot.addEventListener('drop', async (e) => {
+    if (!desktopDrop(e.target)) return;
     e.preventDefault();
     const rect = desktopItems.getBoundingClientRect();
     const id = e.dataTransfer.getData('text/moyu-item');
     const item = itemById(id);
     const target = itemById(e.target.closest('.desktop-item')?.dataset.id);
     const folder = target?.type === 'folder' && target.id !== id ? target : null;
-    const x = Math.round(e.clientX - rect.left - 46);
-    const y = Math.round(e.clientY - rect.top - 42);
+    const x = Math.max(0, Math.round(e.clientX - rect.left - 46));
+    const y = Math.max(0, Math.round(e.clientY - rect.top - 42));
+    const position = { x, y, placedAt: Date.now() };
     if (item && !config.desktop.locked) {
       if (folder && item.type !== 'folder') {
         item.parentId = folder.target;
         notify('已移动到文件夹“' + folder.name + '”');
       } else {
-        Object.assign(item, { x, y });
+        Object.assign(item, position);
       }
       itemsChanged();
       return;
     }
     const paths = Array.from(e.dataTransfer.files, (f) => window.moyu.filePath(f)).filter(Boolean);
-    await addPaths(paths, folder?.target || null, { x, y });
+    await addPaths(paths, folder?.target || null, position);
   });
-  $('searchInput').oninput = (e) => {
-    searchQuery = e.target.value;
-    pageIndex = 0;
-    $('clearSearch').classList.toggle('hidden', !searchQuery);
-    renderDesktop();
-  };
-  $('clearSearch').onclick = clearSearch;
-  $('addButton').onclick = openAddItem;
   $('emptyAdd').onclick = () => (searchQuery.trim() ? clearSearch() : openAddItem());
-  $('settingsButton').onclick = openSettings;
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.context-menu')) hideMenu();
   });
@@ -1428,17 +1510,23 @@
       else if (explorer.visible()) explorer.close();
       else {
         clearSearch();
-        $('searchInput').blur();
+        $('searchInput')?.blur();
       }
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && modalLayer.classList.contains('hidden')) {
-      e.preventDefault();
-      $('searchInput').select();
+    if ((e.ctrlKey || e.metaKey) && modalLayer.classList.contains('hidden') && config) {
+      if (e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        focusSearch();
+      } else if (e.key === ',') {
+        e.preventDefault();
+        hideMenu();
+        openSettings();
+      }
     }
   });
   window.moyu.onNotice(notify);
   window.moyu.onRequestSave(async () => {
-    if (config && (await saveNow())) notify('已保存布局。请从右上角设置中关闭软件');
+    if (config && (await saveNow())) notify('已保存布局。可右键桌面选择“退出软件”');
   });
   window.moyu.onInternalOpen(openInternal);
   function openInternal(id) {

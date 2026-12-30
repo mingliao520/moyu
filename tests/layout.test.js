@@ -2,7 +2,19 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { widgetLayout, itemLayout, intersects, moveWidget, resizeWidget, minimum } = require('../src/layout');
 
-const widgets = ['clock', 'calendar', 'todo', 'note', 'recent', 'system', 'date'].map((type) => ({ type }));
+const widgets = [
+  'clock',
+  'calendar',
+  'todo',
+  'note',
+  'recent',
+  'system',
+  'profile',
+  'search',
+  'add',
+  'settings',
+  'date',
+].map((type) => ({ type }));
 function assertVisible(boxes, width, height) {
   for (const [i, box] of boxes.entries()) {
     assert.ok(box.w > 0 && box.h > 0 && box.x >= 0 && box.y >= 0);
@@ -137,4 +149,40 @@ test('a collapsed or hidden date retains its custom size after restore, includin
   date.collapsed = false;
   assertVisible(widgetLayout(config, 610, 452), 610, 452);
   assert.deepEqual(find(), full);
+});
+
+test('top-row drops win over automatic and older positions, without changing the source or page order', () => {
+  for (const layout of ['free', 'grid']) {
+    const items = Array.from({ length: 12 }, (_, id) => ({ id }));
+    Object.assign(items[0], { x: 216, y: 0, placedAt: 1000 });
+    Object.assign(items[5], { x: 216, y: 0, placedAt: 1001 });
+    Object.assign(items[11], { x: 0, y: 0, placedAt: 1002 });
+    const before = JSON.stringify(items);
+    const result = itemLayout(items, { layout, showLabels: true, iconSize: 74 }, 312, 210, []);
+    assert.equal(result.pages.length, 2);
+    for (const page of result.pages) {
+      assertVisible(page, 312, 210);
+      assert.deepEqual([page.at(-1).x, page.at(-1).y], [page === result.pages[0] ? 216 : 0, 0]);
+    }
+    assert.deepEqual(
+      result.pages.flat().map((p) => p.item.id),
+      items.map((i) => i.id)
+    );
+    assert.equal(JSON.stringify(items), before);
+  }
+});
+
+test('each utility can be dragged, resized, collapsed or hidden without reserving a header', () => {
+  const [width, height] = [1366, 700];
+  for (const type of ['profile', 'search', 'add', 'settings']) {
+    const initial = widgetLayout([{ type }], width, height);
+    const moved = moveWidget(initial, type, 480, 200, width, height);
+    const resized = resizeWidget(moved, type, moved[0].w + 50, moved[0].h + 20, width, height);
+    const { x, y, w, h } = resized[0];
+    const saved = { type, position: { x: x / width, y: y / height }, size: { w, h } };
+    assert.deepEqual(widgetLayout([saved], width, height), resized);
+    assert.equal(widgetLayout([{ ...saved, collapsed: true }], width, height)[0].h, 42);
+    assert.deepEqual(widgetLayout([{ ...saved, visible: false }], width, height), []);
+    assert.equal(itemLayout([{ id: 'top' }], { iconSize: 70 }, width, height, resized).pages[0][0].y, 0);
+  }
 });

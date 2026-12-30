@@ -312,6 +312,7 @@ function createExplorer({
       fit();
     },
     close,
+    minimize,
     visible,
     refresh: render,
   };
