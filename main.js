@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const popupStyles = require('./src/popup');
 
 let mainWindow;
 const isDev = process.argv.includes('--dev');
@@ -18,7 +19,7 @@ const defaultConfig = {
   todos: [],
   note: '',
   recent: [],
-  settings: { theme: 'dark', confirmDelete: true, username: '' }
+  settings: { theme: 'dark', confirmDelete: true, username: '', ...popupStyles.normalize() }
 };
 
 function dataFile() { return path.join(app.getPath('userData'), 'desktop-config.json'); }
@@ -35,6 +36,7 @@ function mergeConfig(input) {
       if (value && typeof value === 'object' && !Array.isArray(value)) result[key] = { ...fallback, ...value };
     } else if (typeof value === typeof fallback) result[key] = value;
   }
+  Object.assign(result.settings, popupStyles.normalize(result.settings));
   const name = result.settings.username;
   result.settings.username = typeof name === 'string' ? name.replace(/[\r\n]+/g, ' ').trim() : '';
   // v1.5 and earlier stored the ordered shortcut IDs inside the fixed Dock.

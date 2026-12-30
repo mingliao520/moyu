@@ -171,6 +171,56 @@ app.on('web-contents-created', (_event, contents) => {
         return checks;
       })()`);
       assert.deepEqual(date, [true, 16, 42, true, true, 16]);
+      const popups = await contents.executeJavaScript(`(() => {
+        const find = s => document.querySelector(s);
+        const choose = name => find('[name="popupStyle"][value="' + name + '"]').click();
+        const selectValue = (id, value) => {
+          const slider = find(id);
+          slider.value = value;
+          slider.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        const surface = () => find('#modalLayer').dataset.surface;
+        const panel = () => getComputedStyle(find('.modal'));
+        const transparent = color => color.startsWith('rgba(') && color.endsWith(', 0)');
+        find('#settingsButton').click();
+        const field = find('#username');
+        const result = { initial: [surface(), find('[name="popupStyle"]:checked').value] };
+        selectValue('#popup-transparency', 81);
+        selectValue('#popup-blur', 27);
+        result.liquid = [panel().backdropFilter.includes('blur(27px)'),find('output[for="popup-transparency"]').value];
+        choose('frosted');
+        selectValue('#popup-blur', 12);
+        find('#resetPopup').click();
+        result.frosted = [surface(), find('#popup-blur').value, find('#resetPopup').disabled];
+        choose('dark');
+        result.dark = [surface(), panel().backdropFilter, !find('#popup-blur')];
+        choose('liquid');
+        result.preserved = [find('#popup-transparency').value, find('#popup-blur').value, field === find('#username')];
+        choose('clear');
+        selectValue('#popup-dim', 0);
+        result.clear = [
+          transparent(panel().backgroundColor), panel().backgroundImage, panel().backdropFilter,
+          transparent(getComputedStyle(find('#modalLayer')).backgroundColor)
+        ];
+        find('[data-tab="widgets"]').click();
+        find('[data-tab="appearance"]').click();
+        result.reopened = [find('[name="popupStyle"]:checked').value,find('#popup-dim').value];
+        find('#modalClose').click();
+        find('#newFolderButton').click();
+        result.folder = [surface(), transparent(panel().backgroundColor), !!find('#folderName')];
+        find('#modalClose').click();
+        return result;
+      })()`);
+      assert.deepEqual(popups, {
+        initial: ['liquid', 'liquid'],
+        liquid: [true, '81%'],
+        frosted: ['frosted', '36', true],
+        dark: ['dark', 'none', true],
+        preserved: ['81', '27', true],
+        clear: [true, 'none', 'none', true],
+        reopened: ['clear', '0'],
+        folder: ['clear', true, true],
+      });
       const names = await contents.executeJavaScript(`(() => {
         const label = document.getElementById('displayName');
         const values = [label.textContent];
@@ -211,6 +261,9 @@ app.once('will-quit', () => {
       config.widgets.some((w) => w.type === type && w.visible)
     ) ||
     config.settings.username !== '小鱼 <OK>' ||
+    config.settings.popupStyle !== 'clear' ||
+    config.settings.popupEffects?.clear?.dim !== 0 ||
+    config.settings.popupEffects?.liquid?.blur !== 27 ||
     config.note !== '原有内容，退出前输入' ||
     config.background.color !== '#102030' ||
     config.dock !== undefined ||
@@ -221,7 +274,7 @@ app.once('will-quit', () => {
     return;
   }
   console.log(
-    'PASS: edge drops, launcher widgets, pin migration and reordering, search, legacy config, username, collection browser, widget gallery, resize, collapse, restore, calendar, note, save and quit'
+    'PASS: edge drops, launcher widgets, pin migration and reordering, search, legacy config, popup styles and persistence, username, collection browser, widget gallery, resize, collapse, restore, calendar, note, save and quit'
   );
 });
 process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }));

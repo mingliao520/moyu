@@ -481,16 +481,41 @@
     escapeHtml,
   });
 
+  function applyPopupStyle() {
+    const { popupStyle, popupEffects } = config.settings;
+    const { transparency, blur, dim } = popupEffects[popupStyle];
+    modalLayer.dataset.surface = popupStyle;
+    modalLayer.style.setProperty('--panel-tint', transparency == null ? '' : (100 - transparency) / 100);
+    modalLayer.style.setProperty('--panel-blur', blur == null ? '' : blur + 'px');
+    modalLayer.style.setProperty('--panel-dim', dim == null ? '' : dim / 100);
+  }
+
   function openModal(title, body, actions = [], options = {}) {
-    modalLayer.innerHTML = `<div class="modal ${options.small ? 'small' : ''}"><div class="modal-head"><h2>${escapeHtml(title)}</h2><button class="modal-close" id="modalClose">×</button></div>${options.tabs || ''}<div class="modal-body">${body}</div><div class="modal-foot">${actions.map((action, index) => `<button class="${action.className || 'secondary-button'}" data-modal-action="${index}">${action.label}</button>`).join('')}</div></div>`;
+    applyPopupStyle();
+    modalLayer.innerHTML = `<div class="modal ${options.small ? 'small' : ''}" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <span class="glass-light" aria-hidden="true"></span>
+      <div class="modal-head">
+        <h2 id="modalTitle">${options.icon ? glyph(options.icon) : ''}${escapeHtml(title)}</h2>
+        <button class="modal-close" id="modalClose" aria-label="关闭面板">${glyph('close')}</button>
+      </div>
+      ${options.tabs || ''}
+      <div class="modal-body">${body}</div>
+      <div class="modal-foot">${actions.map((action, index) => `<button class="${action.className || 'secondary-button'}" data-modal-action="${index}">${action.label}</button>`).join('')}</div>
+    </div>`;
     appRoot.inert = true;
     modalLayer.classList.remove('hidden');
-    modalLayer.querySelector('.modal').setAttribute('role', 'dialog');
-    modalLayer.querySelector('.modal').setAttribute('aria-label', title);
-    $('modalClose').setAttribute('aria-label', '关闭面板');
     loadIcons(modalLayer);
     $('modalClose').addEventListener('click', closeModal);
-    modalLayer.querySelector('.modal').addEventListener('click', (event) => event.stopPropagation());
+    const panel = modalLayer.querySelector('.modal');
+    panel.addEventListener('click', (event) => event.stopPropagation());
+    // Move only the highlight, keeping the backdrop filter and controls stationary.
+    const light = panel.querySelector('.glass-light');
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    panel.onpointermove = (event) => {
+      if (modalLayer.dataset.surface !== 'liquid' || reducedMotion.matches) return;
+      light.style.transform = `translateX(${event.clientX - innerWidth / 2}px)`;
+    };
+    panel.onpointerleave = () => light.style.removeProperty('transform');
     modalLayer.querySelectorAll('[data-modal-action]').forEach((button) =>
       button.addEventListener('click', () => {
         const action = actions[Number(button.dataset.modalAction)];
@@ -1202,11 +1227,15 @@
   }
 
   function openSettings() {
-    const tabs = ['appearance', 'layout', 'widgets', 'data'];
-    const names = ['外观', '布局', '组件', '数据'];
+    const tabs = [
+      ['appearance', 'palette', '外观'],
+      ['layout', 'layout', '布局'],
+      ['widgets', 'grid', '组件'],
+      ['data', 'database', '数据'],
+    ];
     const tabbar =
-      '<div class="tabbar">' +
-      tabs.map((tab, i) => `<button data-tab="${tab}">${names[i]}</button>`).join('') +
+      '<div class="tabbar" role="group" aria-label="设置分类">' +
+      tabs.map(([tab, icon, name]) => `<button data-tab="${tab}">${glyph(icon)}${name}</button>`).join('') +
       '</div>';
     openModal(
       '桌面设置',
@@ -1224,13 +1253,13 @@
           },
         },
       ],
-      { tabs: tabbar }
+      { tabs: tabbar, icon: 'settings' }
     );
     const content = $('settingsContent');
     const showTab = (tab) => {
       modalLayer
         .querySelectorAll('[data-tab]')
-        .forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === tab));
+        .forEach((btn) => btn.setAttribute('aria-pressed', String(btn.dataset.tab === tab)));
       content.innerHTML = {
         appearance: appearanceSettings,
         layout: layoutSettings,
@@ -1267,26 +1296,154 @@
     label.title = name;
   }
 
+  function rangeControl(id, label, min, max, value, step = 1) {
+    return `<div class="range-control">
+      <label for="${id}">${label}</label>
+      <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}" />
+      <output for="${id}"></output>
+    </div>`;
+  }
+
+  function refreshRange(input, unit, multiplier = 1) {
+    const value = input.valueAsNumber;
+    const text = Math.round(value * multiplier) + unit;
+    input.nextElementSibling.textContent = text;
+    input.setAttribute('aria-valuetext', text);
+    input.style.setProperty('--fill', ((value - input.min) / (input.max - input.min)) * 100 + '%');
+  }
+
+  function popupChoices() {
+    return Object.entries(popupStyles.names)
+      .map(
+        ([style, name]) =>
+          `<label class="surface-choice" data-preview="${style}">
+        <input type="radio" name="popupStyle" value="${style}" ${config.settings.popupStyle === style ? 'checked' : ''} />
+        <span class="surface-sample" aria-hidden="true"><span class="sample-panel"></span></span>
+        <span class="surface-label"><span class="choice-mark">${glyph('check')}</span>${name}</span>
+      </label>`
+      )
+      .join('');
+  }
+
+  function renderPopupControls() {
+    const { popupStyle, popupEffects } = config.settings;
+    const effects = popupEffects[popupStyle];
+    const keys = Object.keys(popupStyles.presets[popupStyle]);
+    const controls = $('popupControls');
+    const reset = $('resetPopup');
+    const updateReset = () => {
+      reset.disabled = keys.every((key) => effects[key] === popupStyles.presets[popupStyle][key]);
+    };
+    controls.innerHTML = keys
+      .map((key) => {
+        const { label, min, max } = popupStyles.limits[key];
+        return rangeControl('popup-' + key, label, min, max, effects[key]);
+      })
+      .join('');
+    if (popupStyle === 'clear')
+      controls.insertAdjacentHTML(
+        'beforeend',
+        '<span class="form-help">面板完全透明，压暗桌面可让文字更清晰。</span>'
+      );
+    if (popupStyle === 'dark')
+      controls.innerHTML =
+        '<span class="form-help wide">使用不透明的深色面板，适合在明亮或图案复杂的壁纸上阅读。</span>';
+    for (const key of keys) {
+      const slider = $('popup-' + key);
+      const unit = popupStyles.limits[key].unit;
+      refreshRange(slider, unit);
+      slider.oninput = () => {
+        effects[key] = slider.valueAsNumber;
+        refreshRange(slider, unit);
+        applyPopupStyle();
+        updateReset();
+      };
+    }
+    reset.hidden = !keys.length;
+    updateReset();
+    reset.onclick = () => {
+      Object.assign(effects, popupStyles.presets[popupStyle]);
+      renderPopupControls();
+      applyPopupStyle();
+      debounceSave();
+    };
+  }
+
   function appearanceSettings() {
     const bg = config.background;
-    return `<div class="settings-grid">
-      <div id="preview" class="background-preview wide"></div>
-      <div class="appearance-fields wide">
+    return `<section class="appearance-group">
+      <div class="group-heading">
+        <h3 id="popupLabel">弹窗样式</h3>
+        <button class="reset-link" id="resetPopup">${glyph('reset')}重置参数</button>
+      </div>
+      <div class="surface-choices" role="radiogroup" aria-labelledby="popupLabel">${popupChoices()}</div>
+      <div class="adjustments" id="popupControls"></div>
+    </section>
+    <section class="appearance-group">
+      <div class="group-heading">
+        <h3>桌面外观</h3>
+        <button class="reset-link" id="resetBg">${glyph('reset')}恢复默认背景</button>
+      </div>
+      <div class="appearance-fields">
         <div class="form-row">
           <label for="username">用户名</label>
           <input id="username" type="text" placeholder="用户" autocomplete="off" spellcheck="false" dir="auto" />
         </div>
-        <div class="form-row"><label for="bgType">背景类型</label><select id="bgType"><option value="twilight" ${bg.type === 'twilight' ? 'selected' : ''}>暮色山湖</option><option value="gradient" ${bg.type === 'gradient' ? 'selected' : ''}>渐变</option><option value="color" ${bg.type === 'color' ? 'selected' : ''}>纯色</option><option value="image" ${bg.type === 'image' ? 'selected' : ''}>本地图片</option></select></div>
+        <div class="form-row"><label for="bgType">桌面背景</label>
+          <div class="background-select">
+            <div id="preview" aria-hidden="true"></div>
+            <select id="bgType"><option value="twilight" ${bg.type === 'twilight' ? 'selected' : ''}>暮色山湖</option><option value="gradient" ${bg.type === 'gradient' ? 'selected' : ''}>渐变</option><option value="color" ${bg.type === 'color' ? 'selected' : ''}>纯色</option><option value="image" ${bg.type === 'image' ? 'selected' : ''}>本地图片</option></select>
+          </div>
+        </div>
         <div class="form-row"><label for="themeName">主题名称</label><input id="themeName" value="${escAttr(bg.themeName || '')}" /></div>
       </div>
-      <div class="form-row main-color"><label>主色</label><input id="bgColor" type="color" value="${escAttr(bg.color || '#111827')}" /></div><div class="form-row secondary-color"><label>第二渐变色</label><input id="bgColor2" type="color" value="${escAttr(bg.color2 || '#312e81')}" /></div><div class="form-row"><label>背景模糊（0-30）</label><input id="bgBlur" type="range" min="0" max="30" value="${Number(bg.blur || 0)}" /></div><div class="form-row"><label>暗色遮罩</label><input id="bgOverlay" type="range" min="0" max="0.8" step="0.01" value="${Number(bg.overlay ?? 0.12)}" /></div><div class="form-row wide"><label>本地图片</label><div style="display:flex;gap:8px"><input id="bgImage" value="${escAttr(bg.image || '')}" placeholder="选择图片后自动填充" /><button class="secondary-button" id="chooseBg">选择图片</button></div></div><div class="form-row wide"><button class="secondary-button" id="resetBg">恢复默认背景</button></div></div>`;
+      <div class="background-options">
+        <div class="color-option main-color"><label for="bgColor">主色</label><input id="bgColor" type="color" value="${escAttr(bg.color || '#111827')}" /></div>
+        <div class="color-option secondary-color"><label for="bgColor2">第二渐变色</label><input id="bgColor2" type="color" value="${escAttr(bg.color2 || '#312e81')}" /></div>
+        <div class="form-row image-path"><label for="bgImage">本地图片</label><input id="bgImage" value="${escAttr(bg.image || '')}" placeholder="选择图片或输入路径" /><button class="secondary-button" id="chooseBg">选择图片</button></div>
+      </div>
+      <div class="adjustments">
+        ${rangeControl('bgBlur', '背景模糊', 0, 30, Number(bg.blur || 0))}
+        ${rangeControl('bgOverlay', '暗色遮罩', 0, 0.8, Number(bg.overlay ?? 0.12), 0.01)}
+      </div>
+    </section>`;
   }
   function layoutSettings() {
     const d = config.desktop;
-    return `<div class="settings-grid"><div class="form-row"><label>布局方式</label><select id="layoutType"><option value="grid" ${d.layout === 'grid' ? 'selected' : ''}>网格吸附</option><option value="free" ${d.layout === 'free' ? 'selected' : ''}>自由布局</option></select></div><div class="form-row"><label>图标大小</label><input id="iconSize" type="range" min="50" max="110" value="${d.iconSize || 74}" /></div><div class="switch-row wide"><span>显示图标名称</span><input id="showLabels" type="checkbox" ${d.showLabels ? 'checked' : ''} /></div><div class="switch-row wide"><span>锁定桌面布局</span><input id="locked" type="checkbox" ${d.locked ? 'checked' : ''} /></div></div>`;
+    return `<div class="preference-list">
+      <div class="preference-row">
+        <div><label for="layoutType">布局方式</label><small>拖动桌面项目时对齐网格，或自由放置。</small></div>
+        <div class="form-row"><select id="layoutType"><option value="grid" ${d.layout === 'grid' ? 'selected' : ''}>网格吸附</option><option value="free" ${d.layout === 'free' ? 'selected' : ''}>自由布局</option></select></div>
+      </div>
+      <div class="preference-row">
+        ${rangeControl('iconSize', '图标大小', 50, 110, Number(d.iconSize) || 74)}
+      </div>
+      <label class="preference-row switch-row">
+        <span>显示图标名称<small>在图标下方显示文件、文件夹和快捷方式的名称。</small></span>
+        <input type="checkbox" id="showLabels" ${d.showLabels ? 'checked' : ''} />
+      </label>
+      <label class="preference-row switch-row">
+        <span>锁定桌面布局<small>锁定后，拖动不会改变项目位置或组件大小。</small></span>
+        <input type="checkbox" id="locked" ${d.locked ? 'checked' : ''} />
+      </label>
+    </div>`;
   }
   function dataSettings() {
-    return `<div class="form-help" style="margin-bottom:15px">配置保存在 Electron userData 目录，不会上传用户文件。导出文件只包含路径和桌面设置，不会复制原始文件。</div><div style="display:flex;gap:9px;flex-wrap:wrap"><button class="secondary-button" id="exportConfig">导出桌面配置</button><button class="secondary-button" id="importConfig">导入桌面配置</button><button class="secondary-button" id="backupConfig">立即保存备份</button></div><p id="systemInfo" class="form-help" style="margin-top:17px"></p>`;
+    return `<div class="preference-list">
+      <div class="preference-row">
+        <div>导出桌面配置<small>保存桌面布局、弹窗样式、笔记和项目路径，不复制原文件。</small></div>
+        <button class="secondary-button" id="exportConfig" aria-label="导出桌面配置">导出配置</button>
+      </div>
+      <div class="preference-row">
+        <div>导入桌面配置<small>使用所选配置文件替换当前桌面设置和内容。</small></div>
+        <button class="secondary-button" id="importConfig" aria-label="导入桌面配置">导入配置</button>
+      </div>
+      <div class="preference-row">
+        <div>本地备份<small>保存当前桌面，并将上次保存的配置留作备份。</small></div>
+        <button class="secondary-button" id="backupConfig">立即保存备份</button>
+      </div>
+      <p id="systemInfo" class="form-help"></p>
+    </div>`;
   }
   function wireSettings(tab) {
     const on = (id, event, fn) => {
@@ -1315,6 +1472,14 @@
       };
     }
     if (tab === 'appearance') {
+      renderPopupControls();
+      modalLayer.querySelectorAll('input[name="popupStyle"]').forEach((radio) => {
+        radio.onchange = () => {
+          config.settings.popupStyle = radio.value;
+          applyPopupStyle();
+          renderPopupControls();
+        };
+      });
       $('username').value = config.settings.username || '';
       on('username', 'input', (e) => {
         config.settings.username = e.target.value.trim();
@@ -1323,6 +1488,8 @@
       const updatePreview = () => {
         applyBackground();
         $('bgType').dataset.type = config.background.type;
+        refreshRange($('bgBlur'), 'px');
+        refreshRange($('bgOverlay'), '%', 100);
         $('preview').style.background = appRoot.style.background;
       };
       updatePreview();
@@ -1381,12 +1548,14 @@
       });
     }
     if (tab === 'layout') {
+      refreshRange($('iconSize'), 'px');
       on('layoutType', 'change', (e) => {
         config.desktop.layout = e.target.value;
         renderDesktop();
       });
       on('iconSize', 'input', (e) => {
         config.desktop.iconSize = e.target.value;
+        refreshRange(e.target, 'px');
         renderDesktop();
       });
       on('showLabels', 'change', (e) => {
