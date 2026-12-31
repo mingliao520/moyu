@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const {
   widgetLayout,
   itemLayout,
+  iconDimensions,
   desktopItemsLayout,
   intersects,
   moveWidget,
@@ -172,16 +173,20 @@ test('a collapsed or hidden date retains its custom size after restore, includin
 
 test('top-row drops win over automatic and older positions, without changing the source or page order', () => {
   for (const layout of ['free', 'grid']) {
+    const settings = { layout, showLabels: true, iconSize: 74 };
+    const { w, h } = iconDimensions(settings);
+    const width = 3 * w + 4,
+      height = 2 * h + 2;
     const items = Array.from({ length: 12 }, (_, id) => ({ id }));
-    Object.assign(items[0], { x: 224, y: 0, placedAt: 1000 });
-    Object.assign(items[5], { x: 224, y: 0, placedAt: 1001 });
+    Object.assign(items[0], { x: width - w, y: 0, placedAt: 1000 });
+    Object.assign(items[5], { x: width - w, y: 0, placedAt: 1001 });
     Object.assign(items[11], { x: 0, y: 0, placedAt: 1002 });
     const before = JSON.stringify(items);
-    const result = itemLayout(items, { layout, showLabels: true, iconSize: 74 }, 312, 210, []);
+    const result = itemLayout(items, settings, width, height, []);
     assert.equal(result.pages.length, 2);
     for (const page of result.pages) {
-      assertVisible(page, 312, 210);
-      assert.deepEqual([page.at(-1).x, page.at(-1).y], [page === result.pages[0] ? 224 : 0, 0]);
+      assertVisible(page, width, height);
+      assert.deepEqual([page.at(-1).x, page.at(-1).y], [page === result.pages[0] ? width - w : 0, 0]);
     }
     assert.deepEqual(
       result.pages.flat().map((p) => p.item.id),
@@ -266,7 +271,8 @@ test('navigation occupies only a free cell or displaces an automatic icon on cro
   for (const layout of ['free', 'grid']) {
     const settings = { layout, iconSize: 74, showLabels: true };
     const { slots } = itemLayout([], settings, width, height, widgets);
-    const target = slots.find((s) => s.x + s.w === width && Math.abs(s.y + s.h / 2 - height / 2) <= 1);
+    const distance = (s) => Math.abs(s.y + s.h / 2 - height / 2);
+    const target = slots.filter((s) => s.x + s.w === width).sort((a, b) => distance(a) - distance(b))[0];
     const placed = { id: 'manual', x: target.x, y: target.y, placedAt: 1 };
     for (const count of [1, slots.length, slots.length + 20]) {
       const items = [placed, ...Array.from({ length: count - 1 }, (_, id) => ({ id }))];
@@ -349,7 +355,9 @@ test('compact columns make use of space directly beside widgets in desktop and w
         const { slots } = itemLayout([], { iconSize, showLabels: true }, width, height, boxes);
         const first = slots.filter((s) => s.y === 0);
         assert.equal(first[0].x + first[0].w, width);
-        if (first.length > 1) assert.equal(first.at(-1).x, edge + 4);
+        const last = first.at(-1);
+        assert.ok(last.x >= edge + 4 && last.x - (edge + 4) < last.w + 2);
+        for (let i = 1; i < first.length; i++) assert.equal(first[i - 1].x - first[i].x, first[i].w + 2);
         assertVisible([...boxes, ...slots], width, height);
       }
     }
@@ -362,6 +370,33 @@ test('a row crossing stacked widgets respects the widest edge, independent of wi
   const layout = (boxes) => itemLayout([], { iconSize: 74, showLabels: true }, 1000, 392, boxes).slots;
   const slots = layout([a, b]);
   assert.deepEqual(slots, layout([b, a]));
-  assert.ok(slots.some((s) => s.y > 0 && s.y < 122 && s.x === 406));
+  assert.ok(slots.some((s) => s.y > 0 && s.y < 122 && s.x >= 406 && s.x < 406 + s.w + 2));
   assert.ok(slots.every((s) => ![a, b].some((widget) => intersects(s, widget, 4))));
+});
+
+test('compact icon pitches stay constant across window sizes without shrinking artwork', () => {
+  const items = Array.from({ length: 30 }, (_, id) => ({ id }));
+  for (const width of [320, 541, 691, 843, 1366, 1920]) {
+    for (const showLabels of [true, false]) {
+      const settings = { iconSize: 74, showLabels };
+      const {
+        size,
+        pages: [page],
+      } = itemLayout(items, settings, width, 560, []);
+      assert.equal(size, 58);
+      assert.equal(page[0].x - page[1].x, showLabels ? 70 : 68);
+      assert.equal(page.find((b) => b.y > 0).y, showLabels ? 86 : 66);
+      assertVisible(page, width, 560);
+    }
+  }
+});
+test('fixed pitch keeps two automatic icons close even when a widget leaves spare width', () => {
+  const boxes = [{ type: 'note', x: 0, y: 0, w: 444, h: 275 }];
+  const {
+    pages: [[first, second]],
+  } = itemLayout([{ id: 'a' }, { id: 'b' }], { iconSize: 74, showLabels: true }, 648, 400, boxes);
+  assert.equal(first.x - second.x, 70);
+  assert.equal(first.x + first.w, 648);
+  assert.equal(second.y, 0);
+  assert.ok(!intersects(second, boxes[0], 4));
 });

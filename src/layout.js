@@ -1,7 +1,8 @@
 // All coordinates are local to the inset desktop. CSS supplies the outer margin once.
 const desktopLayout = (() => {
   const spacing = 6;
-  const iconGap = 4;
+  const iconGap = 2;
+  const widgetGap = 4;
   const magnets = 12;
   const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
   function intersects(a, b, gap = 0) {
@@ -323,8 +324,8 @@ const desktopLayout = (() => {
 
   function iconDimensions(settings) {
     const size = Math.round(clamp(Number(settings.iconSize) || 74, 50, 110) * 0.78);
-    const w = Math.max(88, size + 20);
-    const h = size + (settings.showLabels ? 36 : 12);
+    const w = settings.showLabels ? Math.max(68, size + 10) : Math.max(56, size + 8);
+    const h = size + (settings.showLabels ? 26 : 6);
     return { size, w, h };
   }
   function itemLayout(items, settings, width, height, widgets, navigation) {
@@ -336,29 +337,33 @@ const desktopLayout = (() => {
     // Stacked widgets can intersect the same row. Sweep from the rightmost
     // occupied edge, including when the lower widget is narrower.
     widgets.sort((a, b) => b.x + b.w - (a.x + a.w));
-    const rowCount = Math.floor((height + iconGap) / (h + iconGap));
+    // A partial row keeps the same pitch as a full one. Spare pixels stay
+    // outside the group instead of opening up gaps between its shortcuts.
+    const stepX = w + iconGap;
+    const stepY = h + iconGap;
+    const rowCount = Math.floor((height + iconGap) / stepY);
     function fillRow(y, left, right) {
-      const count = Math.floor((right - left + iconGap) / (w + iconGap));
+      const count = Math.floor((right - left + iconGap) / stepX);
       for (let i = 0; i < count; i++) {
-        const x =
-          count === 1
-            ? left === 0 && right < width
-              ? 0
-              : right - w
-            : right - w - Math.round((i * (right - left - w)) / (count - 1));
+        const x = left === 0 && right < width ? i * stepX : right - w - i * stepX;
         const slot = { x, y, w, h };
         if (!navigation || !intersects(slot, navigation, iconGap)) slots.push(slot);
       }
     }
-    for (let row = 0; row < rowCount; row++) {
-      const y = rowCount === 1 ? 0 : Math.round((row * (height - h)) / (rowCount - 1));
+    function addRow(y) {
       let right = width;
       for (const b of widgets) {
-        if (b.y >= y + h + iconGap || b.y + b.h + iconGap <= y) continue;
-        fillRow(y, b.x + b.w + iconGap, right);
-        right = Math.min(right, b.x - iconGap);
+        if (b.y >= y + h + widgetGap || b.y + b.h + widgetGap <= y) continue;
+        fillRow(y, b.x + b.w + widgetGap, right);
+        right = Math.min(right, b.x - widgetGap);
       }
       fillRow(y, 0, right);
+    }
+    for (let row = 0; row < rowCount; row++) {
+      const before = slots.length;
+      addRow(row * stepY);
+      // A compact desktop can have a single available strip below its widgets.
+      if (row === rowCount - 1 && slots.length === before && row * stepY !== height - h) addRow(height - h);
     }
     // The caller can retry using the responsive default arrangement.
     if (!slots.length) return null;
@@ -373,16 +378,31 @@ const desktopLayout = (() => {
         settings.layout === 'free' &&
         !occupied(target, page) &&
         (!navigation || !intersects(target, navigation, iconGap)) &&
-        !widgets.some((b) => intersects(target, b, iconGap))
+        !widgets.some((b) => intersects(target, b, widgetGap))
       )
         slot = target;
       if (!slot) {
         let distance = Infinity;
         for (const b of slots) {
-          const d = target ? (b.x - target.x) ** 2 + (b.y - target.y) ** 2 : 0;
-          if (d >= distance || occupied(b, page)) continue;
+          let candidate = b;
+          // Keep explicit edge drops flush without stretching automatic rows.
+          if (target && (target.x === 0 || target.y === height - h)) {
+            const x = target.x === 0 && b.x < stepX ? 0 : b.x;
+            const y = target.y === height - h && height - h - b.y < stepY ? height - h : b.y;
+            if (x !== b.x || y !== b.y) {
+              const edge = { x, y, w, h };
+              if (
+                !widgets.some((widget) => intersects(edge, widget, widgetGap)) &&
+                (!navigation || !intersects(edge, navigation, iconGap)) &&
+                !occupied(edge, page)
+              )
+                candidate = edge;
+            }
+          }
+          const d = target ? (candidate.x - target.x) ** 2 + (candidate.y - target.y) ** 2 : 0;
+          if (d >= distance || occupied(candidate, page)) continue;
           distance = d;
-          slot = b;
+          slot = candidate;
           if (d === 0) break;
         }
       }

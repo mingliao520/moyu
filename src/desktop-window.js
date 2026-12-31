@@ -31,6 +31,16 @@ function windowOptions(input) {
       height: Math.max(minimumSize.height, Math.round(size.height)),
     };
   }
+  const restore = input?.restoreSize;
+  if (
+    options.width === 'full' &&
+    Number.isInteger(restore?.width) &&
+    restore.width >= minimumSize.width &&
+    Number.isInteger(restore?.height) &&
+    restore.height >= minimumSize.height
+  ) {
+    options.restoreSize = { width: restore.width, height: restore.height };
+  }
   return options;
 }
 
@@ -83,6 +93,10 @@ const changed = (a, b) => resized(a, b) || a.x !== b.x || a.y !== b.y;
 function createDesktopWindow(screen, initial, onChange = () => {}) {
   let options = windowOptions(initial);
   let win, drag, nativeStart;
+  function stopDrag() {
+    clearInterval(drag?.timer);
+    drag = null;
+  }
   const displayForWindow = () => {
     const saved = options.position && screen.getAllDisplays().find((d) => d.id === options.position.displayId);
     return (
@@ -102,13 +116,19 @@ function createDesktopWindow(screen, initial, onChange = () => {}) {
   };
   function fit() {
     if (!win || win.isDestroyed() || win.isFullScreen()) return;
-    drag = nativeStart = null;
+    stopDrag();
+    nativeStart = null;
     const next = bounds();
     if (changed(win.getBounds(), next)) win.setBounds(next);
   }
   function configure(next) {
     const prev = options;
     options = windowOptions(next);
+    if (options.width === 'full' && prev.width === 'custom' && win) {
+      const { width, height } = win.getBounds();
+      const area = screen.getDisplayMatching(win.getBounds()).workArea;
+      if (width < area.width || height < area.height) options.restoreSize = { width, height };
+    }
     if (win && prev.locked !== options.locked) win.setResizable(!options.locked);
     // An explicit size edit may grow a previously moved window past the
     // monitor edge. Keep it visible without restricting subsequent drags.
@@ -135,6 +155,7 @@ function createDesktopWindow(screen, initial, onChange = () => {}) {
     if (custom && resized(original, actual)) {
       options.width = 'custom';
       options.size = { width: actual.width, height: actual.height };
+      delete options.restoreSize;
     }
     options.position = {
       displayId: display.id,
@@ -155,12 +176,20 @@ function createDesktopWindow(screen, initial, onChange = () => {}) {
         edge,
         display: displayForWindow(),
       };
+      // Sample global cursor DIPs in the main process during a hold. A moving
+      // native window can leave the pointer stationary relative to Chromium,
+      // so a stream of renderer pointermove events is not guaranteed.
+      if (!edge) {
+        drag.timer = setInterval(() => move('move'), 16);
+        drag.timer.unref();
+      }
       return null;
     }
     if (!drag) return null;
     if (command === 'cancel') {
-      win.setBounds(drag.original);
-      drag = null;
+      const { original } = drag;
+      stopDrag();
+      win.setBounds(original);
       return null;
     }
     if (command !== 'move' && command !== 'end') return null;
@@ -172,9 +201,30 @@ function createDesktopWindow(screen, initial, onChange = () => {}) {
     if (drag.edge) {
       next = resizeBounds(original, drag.edge, cursor.x - mouse.x, cursor.y - mouse.y, area);
     } else {
-      // Keep the same grab point when changing monitors. Presets adapt only
-      // on crossing displays, never when releasing a custom-sized window.
-      const size = command === 'end' && display.id !== drag.display.id ? windowBounds(area, options) : original;
+      const startArea = drag.display.workArea;
+      // A full desktop has no exposed Windows surface. Restore a floating
+      // window under the pointer once the long press becomes a real drag.
+      // Use the preset even if an older version saved a nonzero offset or
+      // Windows rounded the actual bounds at fractional display scaling.
+      if (!drag.floating && options.width === 'full') {
+        if (Math.hypot(cursor.x - mouse.x, cursor.y - mouse.y) < 4) {
+          if (command === 'end') stopDrag();
+          return null;
+        }
+        drag.floating = options.restoreSize || {
+          width: Math.max(minimumSize.width, Math.round(startArea.width * 0.8)),
+          height: Math.max(minimumSize.height, Math.round(startArea.height * 0.8)),
+        };
+      }
+      let size = original;
+      if (drag.floating) {
+        size = {
+          width: Math.min(drag.floating.width, area.width),
+          height: Math.min(drag.floating.height, area.height),
+        };
+      } else if (command === 'end' && display.id !== drag.display.id) {
+        size = windowBounds(area, options);
+      }
       const point = constrain(
         {
           x: cursor.x - ((mouse.x - original.x) * size.width) / original.width,
@@ -189,8 +239,8 @@ function createDesktopWindow(screen, initial, onChange = () => {}) {
     if (resized(current, next)) win.setBounds(next);
     else if (current.x !== next.x || current.y !== next.y) win.setPosition(next.x, next.y);
     if (command !== 'end') return null;
-    const sizing = !!drag.edge;
-    drag = null;
+    const sizing = !!(drag.edge || drag.floating);
+    stopDrag();
     return remember(original, display, sizing);
   }
   function attach(window) {
@@ -199,7 +249,8 @@ function createDesktopWindow(screen, initial, onChange = () => {}) {
     // Only a user-initiated resize/move starts a native gesture. Preset
     // changes and setBounds() calls must never become custom sizes.
     function beginNative(event) {
-      if (options.locked || drag || win.isFullScreen()) return event.preventDefault();
+      if (options.locked || win.isFullScreen()) return event.preventDefault();
+      if (drag) return;
       nativeStart ??= win.getBounds();
     }
     function endNative() {
@@ -208,6 +259,11 @@ function createDesktopWindow(screen, initial, onChange = () => {}) {
       nativeStart = null;
       if (!options.locked && !drag) remember(original, screen.getDisplayMatching(win.getBounds()), true);
     }
+    win.on('closed', stopDrag);
+    win.webContents.on('render-process-gone', stopDrag);
+    win.on('blur', () => {
+      if (drag) move('cancel');
+    });
     win.on('will-move', beginNative);
     win.on('will-resize', beginNative);
     win.on('moved', endNative);

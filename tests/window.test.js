@@ -109,7 +109,7 @@ test('the main process rejects locked movement and interrupts a gesture when loc
     controller.move('start');
     screen.cursor = { x: screen.cursor.x - 100, y: screen.cursor.y + 45 };
     controller.move('move');
-    assert.deepEqual(win.getBounds(), locked ? main.workArea : { ...main.workArea, x: -100, y: 45 });
+    assert.deepEqual(win.getBounds(), locked ? main.workArea : { x: 80, y: 124, width: 1093, height: 582 });
     controller.configure({ locked: true });
     assert.equal(controller.move('end'), null);
     assert.deepEqual(win.getBounds(), main.workArea);
@@ -270,4 +270,55 @@ test('half-width workspaces retain a shortcut row and reachable pagination', () 
       }
     }
   }
+});
+
+test('full desktop detaches only after movement and remembers its actual OS bounds', () => {
+  const saved = [];
+  const { controller, win, screen } = simulatedWindow({ locked: false }, (state) => saved.push(state));
+  controller.move('start');
+  screen.cursor = { x: 1002, y: 350 };
+  controller.move('end');
+  assert.deepEqual(win.getBounds(), main.workArea);
+  assert.equal(saved.length, 0);
+  controller.move('start');
+  screen.cursor = { x: 888, y: 382 };
+  controller.move('move');
+  assert.equal(win.getBounds().width, 1093);
+  controller.move('cancel');
+  assert.deepEqual(win.getBounds(), main.workArea);
+  controller.move('start');
+  screen.cursor = { x: 870, y: 388 };
+  controller.move('end');
+  assert.equal(saved[0].width, 'custom');
+  assert.deepEqual(simulatedWindow(saved[0]).win.getBounds(), win.getBounds());
+});
+test('a full-width window moved in an older version can still detach', () => {
+  const { controller, win, screen } = simulatedWindow({
+    width: 'full',
+    locked: false,
+    position: { displayId: main.id, x: 0.05, y: -0.1 },
+  });
+  const original = win.getBounds();
+  assert.notEqual(original.x, 0);
+  controller.move('start');
+  screen.cursor = { x: 960, y: 350 };
+  controller.move('move');
+  assert.equal(win.getBounds().width, 1093);
+  win.emit('blur');
+  assert.deepEqual(win.getBounds(), original);
+  assert.equal(controller.move('end'), null);
+});
+test('dragging out of full width restores the previous floating dimensions', () => {
+  const { controller, win, screen } = simulatedWindow({
+    width: 'custom',
+    locked: false,
+    size: { width: 650, height: 515 },
+  });
+  const full = controller.configure({ width: 'full', locked: false });
+  assert.deepEqual(full.restoreSize, { width: 650, height: 515 });
+  assert.deepEqual(win.getBounds(), main.workArea);
+  controller.move('start');
+  screen.cursor = { x: 920, y: 320 };
+  controller.move('end');
+  assert.deepEqual(win.getBounds(), { x: 444, y: 72, width: 650, height: 515 });
 });

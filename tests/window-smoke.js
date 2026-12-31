@@ -170,6 +170,39 @@ async function verify(win) {
   await click('#windowLocked');
   await save();
   assert.equal(win.isResizable(), true);
+  // Move only the OS cursor. The native window must follow even if no
+  // pointermove reaches Chromium after the initial hold.
+  const wallpaper = await run(`(()=>{for(let x=innerWidth-20;x>10;x-=10){
+    if(document.elementFromPoint(x,180).id==='desktopItems')return {x,y:180};
+  }})()`);
+  assert.ok(wallpaper);
+  await down(wallpaper);
+  await until(moving, 'hold on full desktop');
+  assert.deepEqual(win.getBounds(), area);
+  cursor = { x: cursor.x - 75, y: cursor.y + 38 };
+  await until(() => win.getBounds().width === 614, 'native window restored on Windows desktop');
+  const floating = win.getBounds();
+  assert.equal(floating.height, 563);
+  cursor = { x: cursor.x - 28, y: cursor.y + 21 };
+  await until(() => win.getBounds().x === floating.x - 28, 'global cursor movement');
+  assert.equal(win.getBounds().y, floating.y + 21);
+  await run("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+  await up();
+  assert.deepEqual(win.getBounds(), area);
+  await down(wallpaper);
+  await until(moving, 'hold to detach');
+  cursor = { x: cursor.x - 25, y: cursor.y + 24 };
+  await until(() => win.getBounds().height === 563, 'floating height');
+  await up();
+  const restored = win.getBounds();
+  await until(() => read().window.width === 'custom', 'floating state saved');
+  cursor = { x: 200, y: 200 };
+  await sleep(90);
+  assert.deepEqual(win.getBounds(), restored);
+  await settings();
+  await click('[value="full"]');
+  await save();
+  assert.deepEqual(win.getBounds(), area);
   const size = (width, height) => ({ width, height });
   const corner = { x: 5, y: 5 };
   const edgeAt = (point) => run(`document.elementFromPoint(${point.x},${point.y}).dataset.edge`);

@@ -44,7 +44,7 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 }
 .desktop { position: absolute; inset: 8px; outline: none !important; }
 .desktop-items, .widgets { position: absolute; inset: 0; }
-.desktop-item { position: absolute; padding: 6px 3px; display: flex; flex-direction: column; align-items: center; gap: 4px; border-radius: 15px; cursor: default; transition: background .16s; }
+.desktop-item { position: absolute; padding: 3px 1px; display: flex; flex-direction: column; align-items: center; gap: 2px; border-radius: 11px; cursor: default; transition: background .16s; }
 .desktop-item:hover, .desktop-item.selected { background: #d8deff20; box-shadow: inset 0 0 0 1px #ffffff24; }
 .desktop-item.dragging { opacity: .5; }
 .item-icon { flex: none; width: var(--icon-size); height: var(--icon-size); border-radius: 26%; display: grid; place-items: center; font-size: calc(var(--icon-size) * .56); background: linear-gradient(145deg,#9096ff,#6558c9); box-shadow: 0 5px 16px #08082438, inset 0 1px 1px #ffffff59; }
@@ -53,7 +53,7 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 .native-icon { display: grid; width: 100%; height: 100%; place-items: center; }
 .item-icon img, .recent-row img { width: 100%; height: 100%; object-fit: contain; }
 .item-icon:has(img) { background: none; box-shadow: none; filter: drop-shadow(0 4px 6px #0c103645); }
-.item-name { max-width: 100%; color: #fff; line-height: 19px; padding: 0 2px; font-size: 13px; text-shadow: 0 1px 4px #06102e, 0 0 7px #10162f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item-name { max-width: 100%; color: #fff; line-height: 18px; padding: 0 1px; font-size: 13px; text-shadow: 0 1px 4px #06102e, 0 0 7px #10162f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item-badge { position: absolute; right: 10px; top: 4px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: #dc5264; color: #fff; font-size: 11px; }
 .empty-state { position: absolute; top: 41%; transform: translate(-50%,-50%); text-align: center; text-shadow: 0 2px 6px #14133675; }
 .empty-state button { gap: 9px; font-size: 15px; background: #15193750; border: 1px dashed #f3f3ff77; padding: 12px 23px; border-radius: 14px; backdrop-filter: blur(12px); }
@@ -170,7 +170,7 @@ input, textarea, select { outline: 0; border: 0; background: none; }
   .calendar .widget-body { padding-inline: 5px; }
 }
 /* Navigation shares one grid cell only while its controls are visible. */
-.desktop-edge { position: absolute; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; pointer-events: none; }
+.desktop-edge { container-type: inline-size; position: absolute; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; pointer-events: none; }
 .page-indicator, #restoreExplorer { pointer-events: auto; display: flex; align-items: center; justify-content: center; background: #111932eb; border: 1px solid #ffffff28; border-radius: 12px; box-shadow: 0 3px 12px #0a0d282e; }
 #restoreExplorer { width: 36px; height: 32px; }
 .desktop-edge:has(.page-indicator:not(.hidden)) #restoreExplorer { height: 25px; }
@@ -180,6 +180,17 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 .page-indicator span span { color: #b4c0dc; }
 .page-indicator span span::before { content: "/"; margin: 0 2px; }
 .page-indicator button { width: 24px; height: 26px; font-size: 17px; border-radius: 9px; }
+@container (max-width: 82px) {
+  .page-indicator button { width: 17px; font-size: 14px; }
+  .page-indicator span { font-size: 10px; overflow: hidden; }
+  .page-indicator span span::before { margin: 0 1px; }
+}
+@container (max-width: 62px) {
+  .page-indicator span span { display: none; }
+  .desktop-edge:has(.page-indicator:not(.hidden)) #restoreExplorer { height: 20px; }
+  .page-indicator { height: 23px; }
+  .page-indicator button { height: 21px; }
+}
 .page-indicator button:hover { background: #ffffff20; }
 .context-menu { position:fixed; z-index:100; min-width:190px; padding:5px; border:1px solid #ffffff22; border-radius:12px; background:#0f172af2; backdrop-filter:blur(20px); box-shadow:0 18px 45px #0008; }
 .context-menu button { width:100%; display:block; padding:9px 10px; text-align:left; color:#e2e8f0; background:transparent; border-radius:8px; font-size:13px; }

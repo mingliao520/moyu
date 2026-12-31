@@ -1716,7 +1716,7 @@
           </div>
         </div>
         <label class="switch-row window-lock">
-          <span>锁定大小和位置<small>解锁后拖动边角缩放，长按空白处 0.4 秒移动。</small></span>
+          <span>锁定大小和位置<small>关闭后，长按空白处 0.4 秒可在 Windows 桌面拖动整个窗口，拖边角可缩放。</small></span>
           <input type="checkbox" role="switch" id="windowLocked" ${d.window.locked ? 'checked' : ''} />
         </label>
         <form id="customSize" class="custom-size" novalidate>
@@ -2147,7 +2147,7 @@
           if (Math.hypot(e.clientX - clientX, e.clientY - clientY) > 6) finish(false);
           return;
         }
-        if (!frame)
+        if (edge && !frame)
           frame = requestAnimationFrame(() => {
             frame = 0;
             window.moyu.dragWindow('move');
@@ -2165,7 +2165,6 @@
       );
     }
     window.addEventListener('blur', cancelWindowGesture, options);
-    if (!edge) window.addEventListener('resize', cancelWindowGesture, options);
     target.addEventListener('contextmenu', cancelWindowGesture, options);
   }
   function renderAll() {
