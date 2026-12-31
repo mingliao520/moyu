@@ -129,7 +129,7 @@
     if(cached && Date.now()-cached.at<5*60*1000)return cached.promise;
     const promise=window.moyu.fileMetadata(path).catch(()=>({icon:'',name:'',exists:false}));
     iconCache.set(path,{at:Date.now(),promise});
-    if(iconCache.size>512)iconCache.delete(iconCache.keys().next().value);
+    if(iconCache.size>256)iconCache.delete(iconCache.keys().next().value);
     return promise;
   }
   function iconFor(item) {
@@ -1938,6 +1938,7 @@
     <section class="appearance-group">
       <div class="group-heading">
         <h3>桌面外观</h3>
+        <button class="reset-link" id="clearWallpaperEffects">高清原图</button>
         <button class="reset-link" id="resetBg">${glyph('reset')}恢复默认背景</button>
       </div>
       ${sceneCatalog.active?`<label class="switch-row scene-wallpaper-option"><span>跟随场景文件夹壁纸<small>${sceneDiskWallpaper?'当前检测到：'+escapeHtml(sceneDiskWallpaper.name):'将图片、GIF 或视频命名为 壁纸 / wallpaper 放入当前场景文件夹，即可自动使用。'}</small></span><input type="checkbox" id="followSceneWallpaper" ${bg.useFolderWallpaper!==false?'checked':''}></label>`:''}
@@ -1974,9 +1975,10 @@
           </select>
         </div>
       </div>
+      <p id="wallpaperResolution" class="form-help" hidden></p>
       <div class="adjustments">
         ${rangeControl('bgBlur', '背景模糊', 0, 30, Number(bg.blur || 0))}
-        ${rangeControl('bgOverlay', '暗色遮罩', 0, 0.8, Number(bg.overlay ?? 0.12), 0.01)}
+        ${rangeControl('bgOverlay', '暗色遮罩', 0, 0.8, Number(bg.overlay ?? 0), 0.01)}
       </div>
     </section>`;
   }
@@ -2217,6 +2219,12 @@
         bg.overlay = e.target.value;
         adjust();
       });
+      on('clearWallpaperEffects','click',()=>{
+        bg.blur=bg.overlay=0;
+        $('bgBlur').value=$('bgOverlay').value='0';
+        adjust();debounceSave();
+        notify('已关闭背景模糊和暗色遮罩，保留原壁纸');
+      });
       on('resetBg', 'click', () => {
         ++wallpaperSelectionVersion;wallpaper.cancel();
         config.background = {
@@ -2229,7 +2237,7 @@
           fit: 'cover',
           blur: 0,
           opacity: 1,
-          overlay: 0.12,
+          overlay: 0,
           themeName: '暮色山湖',
           useFolderWallpaper:false,
         };

@@ -88,3 +88,14 @@ test('opens original .lnk without reinterpreting target or args; URL links open 
   assert.deepEqual(await preparePath(url,collected),{target:url,kind:'file',copied:false});
   assert.deepEqual(await fs.readdir(collected),[]);
 });
+
+test('Electron fallback chooses the highest real icon scale representation without manufactured pixels',async t=>{
+  const root=await fixture(t),target=path.join(root,'legacy.exe');
+  await fs.writeFile(target,'test');
+  let options;
+  const svc=createShellMetadata({platform:'win32',query:async()=>[],app:{getFileIcon:async()=>({
+    isEmpty:()=>false,getScaleFactors:()=>[1,1.5,2],toDataURL:o=>{options=o;return png;}
+  })}});
+  assert.equal((await svc.describe(target)).icon,png);
+  assert.deepEqual(options,{scaleFactor:2});
+});

@@ -1,6 +1,6 @@
 // Windows-only: create genuine shell shortcuts with parameters/custom icon.
 // Does not launch programs, modify the Windows desktop, or require administrator.
-const {app,shell}=require('electron');
+const {app,shell,nativeImage}=require('electron');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
@@ -12,7 +12,7 @@ app.whenReady().then(async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'moyu-windows-shell-'));
   try {
     const target=process.execPath, shortcut=path.join(root,'测试 软件 & 图标.lnk');
-    const options={target,cwd:root,args:'--example "带 空格"',icon:target,iconIndex:0};
+    const options={target,cwd:root,args:'--example "带 空格"',icon:path.resolve(__dirname,'../build/icon.ico'),iconIndex:0};
     assert.ok(shell.writeShortcutLink(shortcut,'create',options));
     const stored=shell.readShortcutLink(shortcut);
     assert.equal(stored.args,options.args);
@@ -22,6 +22,9 @@ app.whenReady().then(async()=>{
     assert.equal(metadata.name,'测试 软件 & 图标');
     assert.ok(metadata.nativeName && metadata.nativeIcon,'Windows Shell metadata must succeed without fallback');
     assert.match(metadata.icon,/^data:image\/png;base64,/);
+    const image=nativeImage.createFromDataURL(metadata.icon);
+    const dimensions=image.getSize();
+    assert.ok(dimensions.width>=128&&dimensions.height>=128,'Known 256px shortcut icon must not be reduced to a 32px source: '+JSON.stringify(dimensions));
     const folder=path.join(root,'真实文件夹');await fs.mkdir(folder);
     const folderInfo=await service.describe(folder);
     assert.equal(folderInfo.name,'真实文件夹');

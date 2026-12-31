@@ -2,7 +2,7 @@
 const desktopLayout = (() => {
   const spacing = 6;
   const iconGap = 2;
-  const widgetGap = 4;
+  const widgetGap = iconGap;
   const magnets = 12;
   const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
   function intersects(a, b, gap = 0) {
@@ -359,43 +359,61 @@ const desktopLayout = (() => {
     widgets = widgets.filter(b=>!['video','customApp'].includes(b.type));
     const { size, w, h } = iconDimensions(settings);
     const slots = [];
-    // Fit columns to the open stretches of each row, so a partially covered
-    // cell at a widget edge does not leave a whole column of empty space.
-    // Stacked widgets can intersect the same row. Sweep from the rightmost
-    // occupied edge, including when the lower widget is narrower.
-    widgets.sort((a, b) => b.x + b.w - (a.x + a.w));
-    // A partial row keeps the same pitch as a full one. Spare pixels stay
-    // outside the group instead of opening up gaps between its shortcuts.
+    // Each free region has its own vertical origin. An icon row may start
+    // directly after a widget's bottom edge, rather than waiting for the next
+    // global grid row. Previously placed row runs remain obstacles, so locally
+    // staggered rows never collide with the normal grid beside a component.
     const stepX = w + iconGap;
     const stepY = h + iconGap;
-    const rowCount = Math.floor((height + iconGap) / stepY);
-    function fillRow(y, left, right) {
-      const count = Math.floor((right - left + iconGap) / stepX);
-      for (let i = 0; i < count; i++) {
-        const x = left === 0 && right < width ? i * stepX : right - w - i * stepX;
-        const slot = { x, y, w, h };
-        if (!navigation || !intersects(slot, navigation, iconGap)) slots.push(slot);
+    const lastY=height-h;
+    if(w>width||lastY<0)return null;
+    const obstacles=navigation?[...widgets,navigation]:widgets;
+    const starts=[...new Set([0,lastY,...obstacles.map(b=>b.y+b.h+widgetGap)].filter(y=>y>=0&&y<=lastY))].sort((a,b)=>a-b);
+    let activeRuns=[];
+    function fillRow(y,left,right,nextRuns) {
+      const count=Math.floor((right-left+iconGap)/stepX);
+      if(count<1)return;
+      let minX=Infinity,maxX=-Infinity;
+      for(let i=0;i<count;i++){
+        const x=left===0&&right<width?i*stepX:right-w-i*stepX;
+        slots.push({x,y,w,h});
+        minX=Math.min(minX,x);maxX=Math.max(maxX,x+w);
       }
+      // The run includes the normal gap between its icons. A future row can
+      // only fit next to the whole run, never between adjacent cells.
+      nextRuns.push({x:minX,y,w:maxX-minX,h});
     }
-    function addRow(y) {
-      let right = width;
-      for (const b of widgets) {
-        if (b.y >= y + h + widgetGap || b.y + b.h + widgetGap <= y) continue;
-        fillRow(y, b.x + b.w + widgetGap, right);
-        right = Math.min(right, b.x - widgetGap);
+    for(let i=0;i<starts.length;i++){
+      const y=starts[i],before=slots.length;
+      activeRuns=activeRuns.filter(b=>b.y+b.h+iconGap>y);
+      const blocked=[];
+      for(const b of obstacles.concat(activeRuns)){
+        if(b.y>=y+h+widgetGap||b.y+b.h+widgetGap<=y)continue;
+        const left=Math.max(0,b.x-widgetGap),right=Math.min(width,b.x+b.w+widgetGap);
+        if(right>left)blocked.push({left,right});
       }
-      fillRow(y, 0, right);
-    }
-    for (let row = 0; row < rowCount; row++) {
-      const before = slots.length;
-      addRow(row * stepY);
-      // A compact desktop can have a single available strip below its widgets.
-      if (row === rowCount - 1 && slots.length === before && row * stepY !== height - h) addRow(height - h);
+      blocked.sort((a,b)=>b.right-a.right||b.left-a.left);
+      let right=width;
+      const nextRuns=[];
+      for(const b of blocked){
+        if(b.left>=right)continue;
+        fillRow(y,b.right,right,nextRuns);
+        right=Math.min(right,b.left);
+      }
+      fillRow(y,0,right,nextRuns);
+      activeRuns.push(...nextRuns);
+      // Only real rows start another local pitch. Component bottom edges are
+      // already queued even when the row above has no available cells.
+      const next=y+stepY;
+      if(slots.length>before&&next<=lastY&&!starts.includes(next)){
+        let j=i+1;while(j<starts.length&&starts[j]<next)j++;
+        starts.splice(j,0,next);
+      }
     }
     // The caller can retry using the responsive default arrangement.
     if (!slots.length) return null;
     const pages = [[]];
-    const occupied = (box, page) => page.some((b) => intersects(b, box, 2));
+    const occupied = (box, page) => page.some((b) => intersects(b, box, iconGap));
     function chooseSlot(item, page) {
       const positioned = Number.isFinite(item.x) && Number.isFinite(item.y);
       const target = positioned ? { x: clamp(item.x, 0, width - w), y: clamp(item.y, 0, height - h), w, h } : null;

@@ -26,7 +26,7 @@ const defaultConfig = {
   folders: [],
   pinnedIds: [],
   desktop: { window: windowOptions(), mode: 'desktop', layout: 'grid', iconSize: 74, showLabels: true, locked: false, page: 0, pages: 1 },
-  background: { type: 'twilight', color: '#111827', color2: '#312e81', image: '', gif: '', video: '', fit: 'cover', blur: 0, opacity: 1, overlay: 0.12, themeName: '暮色山湖' },
+  background: { type: 'twilight', color: '#111827', color2: '#312e81', image: '', gif: '', video: '', fit: 'cover', blur: 0, opacity: 1, overlay: 0, themeName: '暮色山湖' },
   widgets: ['clock', 'todo', 'note', 'calendar', 'recent', 'system', 'date', 'profile', 'search', 'add', ...launcherTypes, 'settings', 'favorites', 'video', 'customApp'].map(type => ({
     id: type, type, visible: !['date', 'system', 'favorites', 'video', 'customApp'].includes(type), opacity: .86
   })),
