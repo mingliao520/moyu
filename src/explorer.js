@@ -300,9 +300,9 @@ function createExplorer({
     const paths = await window.moyu.chooseFiles({ multiple: true });
     await add(paths, id);
   };
-  files.ondragover = (e) => e.preventDefault();
+  files.ondragover = (e) => {e.preventDefault();if(e.dataTransfer.types.includes('Files') && e.dataTransfer.effectAllowed!=='move')e.dataTransfer.dropEffect='copy';};
   files.ondrop = (e) => {
-    e.preventDefault();
+    e.preventDefault();e.stopPropagation();
     const multi=e.dataTransfer.getData('text/moyu-items');
     if(multi){try{organize(JSON.parse(multi),current);}catch{}return;}
     const id = e.dataTransfer.getData('text/moyu-item');
@@ -313,7 +313,9 @@ function createExplorer({
       }
       return;
     }
-    add(Array.from(e.dataTransfer.files, (file) => window.moyu.filePath(file)).filter(Boolean), current);
+    const paths=Array.from(e.dataTransfer.files, (file) => window.moyu.filePath(file)).filter(Boolean);
+    if(!paths.length)return notify('未识别到真实文件路径，请拖入普通文件或 Windows 快捷方式');
+    add(paths,current);
   };
   for (const btn of pane.querySelectorAll('[data-sort]'))
     btn.onclick = () => {

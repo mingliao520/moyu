@@ -3,6 +3,8 @@ const path = require('path');
 const fs = require('fs');
 const { createConfigStore, validateConfig, atomicWrite } = require('./src/config-store');
 const { createSceneService, safeName } = require('./src/scenes');
+const { createShellMetadata, openLocalItem } = require('./src/windows-shell');
+const shellMetadata=createShellMetadata({app});
 const popupStyles = require('./src/popup');
 const { checkDirectory, preparePath, storageError, repairCandidates } = require('./src/storage');
 const { pathToFileURL } = require('node:url');
@@ -263,23 +265,15 @@ handleDesktop('storage:prepare', async (_event, source, id) => {
 handleDesktop('storage:repair', async (_event, oldRoot,newRoot,items)=>{
   try {return {ok:true,rows:await repairCandidates(oldRoot,newRoot,items)};}catch(e){return {ok:false,error:e.message};}
 });
-handleDesktop('item:icon', async (_event, target) => {
-  if (typeof target !== 'string' || !path.isAbsolute(target) || target.startsWith('\\\\')) return '';
-  try {
-    const icon = await app.getFileIcon(target, { size: 'large' });
-    return icon.isEmpty() ? '' : icon.toDataURL();
-  } catch { return ''; }
-});
+handleDesktop('item:metadata', (_event,target)=>shellMetadata.describe(target));
+handleDesktop('item:icon', async (_event,target)=>(await shellMetadata.describe(target)).icon);
 handleDesktop('item:open', async (_event, item) => {
   if (!item || typeof item !== 'object') return { ok: false, error: '项目数据无效' };
   if (item.type === 'url') {
     try { const url = new URL(item.target); if (!['http:', 'https:'].includes(url.protocol)) return { ok: false, error: '仅允许打开 http 或 https 网址' }; await shell.openExternal(url.toString()); return { ok: true }; } catch { return { ok: false, error: '网址格式无效' }; }
   }
   if (item.type === 'internal') { if (mainWindow) mainWindow.webContents.send('internal:open', item.internal || item.id); return { ok: true }; }
-  const target = path.resolve(String(item.target || ''));
-  if (!target || !fs.existsSync(target)) return { ok: false, missing: true, error: '路径不存在或已移动' };
-  const result = await shell.openPath(target);
-  return result ? { ok: false, error: result } : { ok: true };
+  return openLocalItem(item.target,shell);
 });
 handleDesktop('item:reveal', async (_event, target) => {
   const resolved = path.resolve(String(target || ''));

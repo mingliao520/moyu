@@ -113,10 +113,28 @@
   const quitApp = () => leave('quit');
   const reloadApp = () => leave('reload');
 
+  const nativeTypes = ['exe','file','image','directory'];
+  let metadataRenderTimer;
+  function scheduleMetadataRender(owner) {
+    clearTimeout(metadataRenderTimer);
+    metadataRenderTimer=setTimeout(()=>{
+      if(config!==owner)return;
+      if(busy)return scheduleMetadataRender(owner);
+      itemsChanged();
+    },120);
+  }
+  function metadataFor(path) {
+    const cached=iconCache.get(path);
+    if(cached && Date.now()-cached.at<5*60*1000)return cached.promise;
+    const promise=window.moyu.fileMetadata(path).catch(()=>({icon:'',name:'',exists:false}));
+    iconCache.set(path,{at:Date.now(),promise});
+    if(iconCache.size>512)iconCache.delete(iconCache.keys().next().value);
+    return promise;
+  }
   function iconFor(item) {
     if (item.icon) return `<img src="${escAttr(item.icon)}" alt="" draggable="false">`;
-    if (['exe', 'file', 'image'].includes(item.type) && !item.missing && window.moyu.fileIcon) {
-      return `<span class="native-icon" data-native="${escAttr(item.id)}">${glyph(item.type)}</span>`;
+    if (nativeTypes.includes(item.type) && !item.missing && window.moyu.fileMetadata) {
+      return `<span class="native-icon" data-native="${escAttr(item.id)}">${item.type==='directory'?folderIcon:glyph(item.type)}</span>`;
     }
     if (item.type === 'folder') return collectionIcon(getFolder(item.target));
     if (item.type === 'directory') return folderIcon;
@@ -124,14 +142,24 @@
   }
   function loadIcons(root) {
     root.querySelectorAll('[data-native]').forEach(async (el) => {
-      const path = itemById(el.dataset.native)?.target;
-      if (!path) return;
-      if (!iconCache.has(path))
-        iconCache.set(
-          path,
-          window.moyu.fileIcon(path).catch(() => '')
-        );
-      const src = await iconCache.get(path);
+      const owner=config, item=itemById(el.dataset.native), target=item?.target;
+      if (!target) return;
+      // A copied document keeps its original display name/icon rather than a
+      // collision suffix from the collection directory. The copy still opens.
+      const source=item.collected && item.sourcePath ? item.sourcePath : target;
+      const original=await metadataFor(source);
+      const local=source!==target && (!original.exists || !original.icon) ? await metadataFor(target) : original;
+      if(owner!==config || itemById(item.id)!==item || item.target!==target) return;
+      if(sceneModel.canAutoName(item) && original.exists && original.name && (original.nativeName || !item.nativeName)) {
+        const changed=item.name!==original.name || item.autoName!==true || (original.nativeName && !item.nativeName);
+        if(changed){
+          item.name=original.name;
+          item.autoName=true;
+          if(original.nativeName)item.nativeName=true;
+          scheduleMetadataRender(owner);
+        }
+      }
+      const src=original.icon||local.icon;
       if (!src || !el.isConnected) return;
       const img = new Image();
       img.alt = '';
@@ -145,7 +173,7 @@
       .split('.')
       .pop()
       .toLowerCase();
-    return ['exe', 'msi'].includes(ext)
+    return ['exe', 'msi', 'lnk', 'bat', 'cmd', 'com', 'appref-ms'].includes(ext)
       ? 'exe'
       : ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)
         ? 'image'
@@ -383,7 +411,7 @@
         return notify('请输入显示名称');
       }
       if (folder) setFolderName(folder, name);
-      else item.name = name;
+      else {item.name = name; item.autoName=false;}
       closeModal();
       itemsChanged();
       const row = [...document.querySelectorAll(explorer.visible() ? '.folder-entry' : '.desktop-item')].find(
@@ -766,11 +794,12 @@
       if(sceneFile){
         const existing=config.items.find(i=>i.sceneFile===sceneFile||i.target===target);
         if(existing){Object.assign(existing,{sceneFile,sceneAbsent:false,sceneHidden:false,missing:false,target,parentId,...position});
-          if(details.name)existing.name=details.name;if(details.note)existing.note=details.note;continue;}
+          if(details.name){existing.name=details.name;existing.autoName=false;}if(details.note)existing.note=details.note;continue;}
       }
       config.items.push({
         id: uid(),
-        name: details.name || itemName(target),
+        name: details.name || (kind==='folder'?itemName(sourcePath):sceneModel.fallbackName(sourcePath)),
+        autoName:!details.name,
         note: details.note || '',
         type: kind === 'folder' ? 'directory' : fileType(target),
         target,
@@ -1002,9 +1031,10 @@
           label: '保存修改',
           className: 'primary-button',
           run: () => {
-            item.name = $('editName').value.trim() || item.name;
+            const editedName=$('editName').value.trim();
+            if(editedName && editedName!==item.name){item.name=editedName;item.autoName=false;}
             item.note = $('editNote').value;
-            if (!$('editTarget').disabled && item.target!==$('editTarget').value.trim()) {item.target=$('editTarget').value.trim();item.collected=false;item.missing=false;}
+            if (!$('editTarget').disabled && item.target!==$('editTarget').value.trim()) {item.target=$('editTarget').value.trim();item.collected=false;item.missing=false;delete item.nativeName;}
             closeModal();
             itemsChanged();
             notify('项目已更新');
@@ -2490,7 +2520,7 @@
     desktopItems.querySelector('.selected')?.classList.remove('selected');
   });
   document.addEventListener('dragover', (e) => {
-    if (isDesktopTarget(e.target)) e.preventDefault();
+    if (isDesktopTarget(e.target)) {e.preventDefault(); if(e.dataTransfer.types.includes('Files') && e.dataTransfer.effectAllowed!=='move')e.dataTransfer.dropEffect='copy';}
   });
   document.addEventListener('drop', async (e) => {
     if (!isDesktopTarget(e.target)) return;
@@ -2518,6 +2548,7 @@
       return;
     }
     const paths = Array.from(e.dataTransfer.files, (f) => window.moyu.filePath(f)).filter(Boolean);
+    if(!paths.length)return notify('未识别到真实文件路径。系统虚拟图标请先在 Windows 创建普通快捷方式后拖入。');
     await addPaths(paths, folder?.target || null, position);
   });
   $('emptyAdd').onclick = () => (searchQuery.trim() ? clearSearch() : openAddItem());

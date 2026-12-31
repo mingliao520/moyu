@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('moyu', {
     return pathToFileURL(file).href;
   },
   filePath: (file) => webUtils.getPathForFile(file),
+  fileMetadata: (target) => ipcRenderer.invoke('item:metadata', target),
   fileIcon: (target) => ipcRenderer.invoke('item:icon', target),
   openItem: (item) => ipcRenderer.invoke('item:open', item),
   revealItem: (target) => ipcRenderer.invoke('item:reveal', target),
