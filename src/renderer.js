@@ -11,12 +11,18 @@
   let storage;
   let searchQuery = '';
   let selectedId = null;
-  let sizeDraft = null, settingsOpen = false, scene = "normal", mediaPaused = false;
+  let sizeDraft = null, settingsOpen = false, mediaPaused = false;
+  let sceneCatalog={ok:true,root:'',active:null,scenes:[]},sceneDiskWallpaper=null,sceneScanning=null;
+  const currentSceneId=()=>sceneCatalog.active?.id||'legacy';
+  const currentSceneName=()=>sceneCatalog.active?.name||(sceneCatalog.scenes.length?'兼容桌面':'默认桌面');
+  const collectionDirectory=()=>storage?.activeDirectory||storage?.directory||'';
+  const displayedItems=()=>sceneModel.visible(config.items);
+  const sceneBackground=()=>sceneModel.effectiveBackground(config.background,sceneDiskWallpaper);
   let undoMove = null, retainVideo=false;
   let cancelWindowGesture;
   let toastTimer;
   let saveTimer;
-  let pendingWallpaper;
+  let pendingWallpaper, wallpaperSelectionVersion=0;
 
   const uid = (prefix = 'item') =>
     `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -72,10 +78,10 @@
     clearTimeout(saveTimer);
     // Saving immediately after picking a large video must include the decoded selection.
     if (pendingWallpaper) return pendingWallpaper.then(saveNow);
-    const snapshot = clone(config);
+    const snapshot = clone(config), id=currentSceneId();
     saveQueue = saveQueue.then(async () => {
       try {
-        const result = await window.moyu.saveConfig(snapshot);
+        const result = await window.moyu.saveConfig(snapshot,id);
         if (!result.ok) notify('保存失败：' + result.error);
         return result.ok;
       } catch (error) {
@@ -176,13 +182,7 @@
   }
   const compact = () => desktop.clientWidth < 550 && desktop.clientHeight < 570;
   function visibleWidgets() {
-    const office=['profile','search','add','settings','todo','calendar','note','favorites','newFolder','todoLauncher','noteLauncher'];
-    const demo=office.filter(x=>!['note','noteLauncher','search'].includes(x));
-    const rest=['profile','settings','favorites','video','clock','add'];
-    const allowed=scene==='office'?office:scene==='demo'?demo:scene==='rest'?rest:null;
-    const forced=scene==='office'?['todo','calendar','favorites']:scene==='rest'?['video','favorites']:[];
-    return config.widgets.filter(w=>(w.visible!==false || forced.includes(w.type)) && (!allowed||allowed.includes(w.type)) &&
-      (!compact()||['profile','settings','add','search','todo','calendar','note','video'].includes(w.type)));
+    return config.widgets.filter(w=>w.visible!==false && (!compact()||['profile','settings','add','search','todo','calendar','note','video'].includes(w.type)));
   }
   let wasCompact = false, responsiveSignature='';
   const shortWidget=(type,min)=>compact()||(boxes.find(b=>b.type===type)?.h??999)<min;
@@ -193,7 +193,7 @@
     if (!width || !height) return;
     widgets.classList.toggle('locked', config.desktop.locked);
     const entries=visibleWidgets().map(w=>({...w,visible:true}));
-    boxes = compact()?desktopLayout.compactWidgetLayout(entries,width,height,config.desktop.mode,scene!=="demo"):widgetLayout(entries,width,height,config.desktop.mode);
+    boxes = compact()?desktopLayout.compactWidgetLayout(entries,width,height,config.desktop.mode,true):widgetLayout(entries,width,height,config.desktop.mode);
     desktop.classList.toggle('compact-desktop',compact());
     widgets.querySelectorAll('.widget').forEach((el) => {
       const box = boxes.find((b) => b.type === el.dataset.type);
@@ -208,16 +208,15 @@
     if(note){note.readOnly=shortWidget('note',82);note.onclick=()=>{if(note.readOnly)openNoteEditor();};}
     widgets.querySelector('.calendar')?.classList.toggle('week-view',shortWidget('calendar',150));
     widgets.querySelector('.todo')?.classList.toggle('summary-view',shortWidget('todo',115));
-    if ($('modeName')) $('modeName').textContent = config.desktop.mode === 'workbench' ? '工作台' : '我的桌面';
+    if ($('modeName')) {const label=sceneCatalog.active?currentSceneName():config.desktop.mode==='workbench'?'工作台':'我的桌面';$('modeName').textContent=label;$('modeName').title=label;}
     renderDesktop();
   }
 
-  function ranked(q) { return desktopSearch.rank(config.items, config.folders, config.pinnedIds, config.recent, q); }
+  function ranked(q) { return desktopSearch.rank(displayedItems(), config.folders, config.pinnedIds, config.recent, q); }
   function renderDesktop() {
     if (!config) return;
     const q = searchQuery.trim().toLowerCase();
-    const items = q ? ranked(q) : config.items.filter(item => !item.parentId);
-    if(!q&&scene==='office'){const pinned=new Set(config.pinnedIds);items.sort((a,b)=>Number(pinned.has(b.id))-Number(pinned.has(a.id)));}
+    const items = q ? ranked(q) : displayedItems().filter(item => !item.parentId);
     const width = desktop.clientWidth,
       height = desktop.clientHeight;
     const restoreVisible = !$('restoreExplorer').classList.contains('hidden');
@@ -315,13 +314,8 @@
     updateRecent();
     debounceSave();
   }
-  function toggleMode() {
-    config.desktop.mode = config.desktop.mode === 'desktop' ? 'workbench' : 'desktop';
-    layoutDesktop();
-    debounceSave();
-  }
   async function openItem(item) {
-    if (!item) return;
+    if (!item || item.sceneAbsent || item.sceneHidden) return;
     if (item.type === 'folder') {
       const folder = getFolder(item.target);
       if (folder) return explorer.open(folder.id);
@@ -421,9 +415,9 @@
   }
   function showItemMenu(x, y, item) {
     const canCollect =
-      storage.directory &&
+      collectionDirectory() && !item.sceneFile &&
       ['image', 'file'].includes(item.type) &&
-      window.moyu.canCollect(item.target, storage.directory);
+      window.moyu.canCollect(item.target, collectionDirectory());
     showMenu(x, y, [
       { label: '打开', run: () => openItem(item) },
       { label: '重命名快捷方式', shortcut: 'F2', run: () => renameItem(item) },
@@ -459,11 +453,11 @@
       },
       {label:'定位到所属文件夹',run:()=>explorer.open(item.parentId||null)},
       ...(!['url','internal','folder'].includes(item.type) ? [
-        {label:'重新指定位置',run:()=>relinkItem(item)},
+        ...(!item.sceneFile?[{label:'重新指定位置',run:()=>relinkItem(item)}]:[]),
         ...(item.sourcePath ? [{label:'查看原件',run:()=>window.moyu.revealItem(item.sourcePath).then(r=>{if(!r.ok)notify(r.error);})}] : [{label:'原位置未知',run:()=>notify('旧项目没有记录来源路径')}]),
       ] : []),
       'divider',
-      { label: '移除快捷方式' , danger: true, run: () => removeItem(item) },
+      { label: item.sceneFile?'隐藏文件入口':'移除快捷方式', danger: true, run: () => removeItem(item) },
     ]);
   }
   function showDesktopMenu(x, y) {
@@ -474,16 +468,16 @@
         ? { label: '打开收纳目录', run: openStorage }
         : { label: '设置收纳目录', run: () => openSettings('data') },
       { label: '添加组件', run: () => widgetGallery(x, y) },
-      ...(scene==='demo'?[]:[{ label: '搜索项目', run: focusSearch }]),
-      ...(compact()&&scene!=='demo'?[{label:'快速笔记',run:openNoteEditor},{label:'今日待办',run:openTodoEditor}]:[]),
-      {label:'场景：'+({normal:'原布局',office:'办公',demo:'演示',rest:'休息'})[scene],run:sceneMenu},
-      ...(scene==='rest'||scene==='demo'?[{label:'返回办公场景',run:()=>setScene('office')}]:[]),
+      {label:'搜索项目',run:focusSearch},
+      ...(compact()?[{label:'快速笔记',run:openNoteEditor},{label:'今日待办',run:openTodoEditor}]:[]),
+      {label:'切换 / 管理桌面 · '+escapeHtml(currentSceneName()),shortcut:'Ctrl Shift S',run:sceneMenu},
+      ...sceneCatalog.scenes.filter(s=>s.id!==currentSceneId()).slice(0,4).map(s=>({label:'切换到 '+escapeHtml(s.name),run:()=>switchToScene(s.id)})),
+      ...(sceneCatalog.active?[{label:'刷新当前场景文件',run:()=>refreshSceneFiles(true)}]:[]),
       {label:'暂停媒体',run:pauseMedia},
-      ...(mediaPaused?[{label:'继续动态壁纸',run:()=>{mediaPaused=false;wallpaper.resume(config.background);}}]:[]),
+      ...(mediaPaused?[{label:'继续动态壁纸',run:()=>{mediaPaused=false;wallpaper.resume(sceneBackground());}}]:[]),
       ...(undoMove?[{label:'撤销上次整理',shortcut:'Ctrl Z',run:undoOrganize}]:[]),
       { label: '打开设置', run: openSettings },
       ...(config.desktop.window.position ? [{ label: '桌面归位', run: resetWindow }] : []),
-      { label: config.desktop.mode === 'desktop' ? '切换工作台模式' : '切换桌面模式', run: toggleMode },
       {
         label: config.desktop.locked ? '解锁图标和组件' : '锁定图标和组件',
         run: () => {
@@ -498,6 +492,7 @@
   }
   function removeItem(item) {
     const actuallyRemove = () => {
+      if(item.sceneFile&&sceneCatalog.active){item.sceneHidden=true;itemsChanged();notify('已隐藏文件入口，可在场景管理中恢复；原文件保留');return;}
       config.items = config.items.filter((entry) => entry.id !== item.id);
       if (
         item.type === 'folder' &&
@@ -584,7 +579,7 @@
     item.target=target;item.missing=false;itemsChanged();notify('已更新路径');
   }
   async function repairPaths() {
-    const missing=config.items.filter(i=>i.missing&&['file','exe','image','directory'].includes(i.type));
+    const missing=config.items.filter(i=>i.missing&&!i.sceneFile&&['file','exe','image','directory'].includes(i.type));
     if(!missing.length)return notify('没有失效项，请先重新检测');
     // Old root may no longer exist, so type its original path after choosing the new root.
     const newRoot=await window.moyu.chooseFolder();
@@ -606,17 +601,94 @@
     ]);
   }
   function pauseMedia() {mediaPaused=true;wallpaper.pause();player.pause();notify('媒体已暂停');}
-  function sceneMenu() {
-    openModal('切换场景', '<p>场景只改变临时显示，不修改资料或原始布局。</p>', [
-      ...[['normal','原布局'],['office','办公'],['demo','演示'],['rest','休息']].map(([id,label])=>({label,run:()=>setScene(id)})),{label:'取消'}
-    ]);
+  async function sceneMenu() {
+    if(busy)return;
+    hideMenu();
+    const owner=config;
+    try {const r=await window.moyu.sceneInfo();if(owner!==config||busy)return;sceneCatalog=r;}catch(e){return notify(e.message);}
+    const active=sceneCatalog.active;
+    const root=sceneCatalog.root;
+    const hidden=config.items.filter(i=>i.sceneHidden&&!i.sceneAbsent).length;
+    const cards=sceneCatalog.scenes.map(s=>`<div class="scene-card ${s.id===active?.id?'active-scene':''}">
+      <div class="scene-card-icon">${glyph(s.template==='office'?'system':s.template==='rest'?'video':'folder')}</div>
+      <div class="scene-card-info"><strong>${escapeHtml(s.name)}${s.id===active?.id?' · 当前':''}</strong><small title="${escAttr(s.folder)}">${escapeHtml(s.folder)}</small></div>
+      <div class="scene-card-actions"><button data-open-scene="${escAttr(s.id)}" class="secondary-button">目录</button><button data-rename-scene="${escAttr(s.id)}" class="secondary-button">改名</button><button data-switch-scene="${escAttr(s.id)}" class="primary-button" ${s.id===active?.id?'disabled':''}>${s.id===active?.id?'使用中':'切换'}</button></div></div>`).join('');
+    openModal('桌面场景',`<div class="scene-intro"><strong>当前桌面：${escapeHtml(currentSceneName())}</strong><p>${root?'本地收纳根目录：'+escapeHtml(root):'先设置本地收纳目录，才能创建独立桌面。'}</p>${sceneCatalog.error?'<p class="scene-warning">'+escapeHtml(sceneCatalog.error)+'</p>':''}</div>
+      <div class="scene-list">${cards||'<p class="form-help">创建第一个场景时，原桌面将复制为默认场景，原文件不会移动。</p>'}</div>
+      ${active?`<div class="scene-tools"><button id="sceneRefresh" class="secondary-button">刷新场景文件</button>${hidden?`<button id="sceneUnhide" class="secondary-button">恢复 ${hidden} 个已隐藏入口</button>`:''}<button id="sceneLegacy" class="secondary-button">返回兼容桌面</button></div>`:''}`,[
+        {label:'关闭'},
+        {label:root?'关联已有文件夹':'设置收纳目录',run:root?()=>newSceneDialog(true):()=>{closeModal();openSettings('data');}},
+        {label:'新建场景',className:'primary-button',run:()=>{if(!root){closeModal();openSettings('data');notify('请先设置本地收纳目录');}else newSceneDialog(false);}}
+      ],{icon:'folder'});
+    for(const b of modalLayer.querySelectorAll('[data-switch-scene]'))b.onclick=()=>switchToScene(b.dataset.switchScene);
+    for(const b of modalLayer.querySelectorAll('[data-open-scene]'))b.onclick=async()=>{const r=await window.moyu.openSceneFolder(b.dataset.openScene);if(!r.ok)notify(r.error);};
+    for(const b of modalLayer.querySelectorAll('[data-rename-scene]'))b.onclick=()=>renameSceneDialog(sceneCatalog.scenes.find(s=>s.id===b.dataset.renameScene));
+    if($('sceneLegacy'))$('sceneLegacy').onclick=()=>{if(confirm('返回旧版兼容桌面？所有场景仍保存在各自文件夹，之后可再次切换。'))switchToScene('legacy');};
+    if($('sceneRefresh'))$('sceneRefresh').onclick=async()=>{await refreshSceneFiles(true);sceneMenu();};
+    if($('sceneUnhide'))$('sceneUnhide').onclick=()=>{for(const i of config.items)if(i.sceneHidden)i.sceneHidden=false;itemsChanged();sceneMenu();notify('已恢复文件入口');};
   }
-  function setScene(next) {
-    if(next!=='normal')retainVideo=true;
-    if(scene==='rest'&&next!=='rest')player.pause();
-    closeModal();scene=next;clearSearch();explorer.close();
-    if(next==='demo')pauseMedia();
-    renderWidgets();notify('已切换场景：'+({normal:'原布局',office:'办公',demo:'演示',rest:'休息'})[next]);
+  function newSceneDialog(attach) {
+    openModal(attach?'关联已有文件夹':'新建桌面场景',
+      `<div class="form-row"><label for="sceneName">场景名称</label><input id="sceneName" maxlength="80" placeholder="例如：办公、学习、娱乐" autocomplete="off"><span class="form-help">${attach?'下一步选择收纳目录下的现有子文件夹，不移动或复制其中的文件。':'将在本地收纳根目录下创建同名文件夹。'}</span></div>
+      <div class="form-row"><label for="sceneTemplate">初始布局</label><select id="sceneTemplate"><option value="desktop">标准桌面</option><option value="office">办公工作台</option><option value="demo">简洁演示</option><option value="rest">休闲视频</option></select><span class="form-help">布局、壁纸、笔记、待办、项目和组件各场景独立，可随时修改。</span></div>`,
+      [{label:'返回',run:sceneMenu},{label:attach?'选择并关联':'创建并切换',className:'primary-button',run:()=>{
+        const name=$('sceneName').value.trim(),template=$('sceneTemplate').value;
+        if(!name)return notify('请输入场景名称');
+        transitionScene((from,current)=>window.moyu.createScene({name,template,attach},from,current));
+      }}],{icon:'newFolder'});
+    $('sceneName').focus();
+  }
+  function renameSceneDialog(target) {
+    if(!target)return;
+    openModal('修改场景名称',`<div class="form-row"><label>显示名称</label><input id="sceneRename" value="${escAttr(target.name)}"><p class="form-help">仅修改显示名称，不移动或重命名实际文件夹。</p></div>`,[
+      {label:'返回',run:sceneMenu},{label:'保存',className:'primary-button',run:async()=>{
+        const owner=config;const r=await window.moyu.renameScene(target.id,$('sceneRename').value.trim());
+        if(owner!==config||busy)return;
+        if(!r.ok)return notify(r.error);
+        sceneCatalog=r;layoutDesktop();sceneMenu();
+      }}
+    ],{small:true});
+  }
+  function switchToScene(id) {
+    if(id===currentSceneId())return closeModal();
+    return transitionScene((from)=>window.moyu.switchScene(id,from));
+  }
+  async function transitionScene(action) {
+    if(busy)return;
+    busy=true;appRoot.inert=modalLayer.inert=true;
+    try {
+      if(!(await saveNow()))return;
+      const from=currentSceneId();
+      const r=await action(from,clone(config));
+      if(!r.ok){if(!r.canceled)notify('场景切换失败：'+r.error);return;}
+      player.reset();wallpaper.cancel();wallpaper.resetPause();
+      config=r.config;storage=r.storage;sceneCatalog=r.scene;sceneDiskWallpaper=null;mediaPaused=false;retainVideo=false;
+      undoMove=null;selectedId=null;pageIndex=0;monthOffset=0;todoDraft='';
+      closeModal();appRoot.inert=true;
+      await window.moyu.configureWindow(config.desktop.window);
+      await refreshSceneFiles(false,true);
+      renderAll();checkMissing();notify(r.notice||('已切换：'+currentSceneName()),r.notice?10000:2600);
+      await saveNow();
+    }catch(e){notify('切换场景失败：'+e.message);}
+    finally{busy=false;appRoot.inert=!modalLayer.classList.contains('hidden');modalLayer.inert=false;}
+  }
+  async function refreshSceneFiles(report=false,duringSwitch=false) {
+    if(!sceneCatalog.active||(!duringSwitch&&busy))return;
+    const id=currentSceneId(),owner=config;
+    if(sceneScanning===owner)return;
+    sceneScanning=owner;
+    try {
+      const r=await window.moyu.scanScene(id);
+      if(owner!==config||id!==currentSceneId()||!r.scan){if(!r.ok&&report)notify('刷新失败：'+r.error);return;}
+      const updated=sceneModel.reconcile(config.items,r.scan);
+      const changed=JSON.stringify(updated)!==JSON.stringify(config.items);
+      const wallpaperChanged=JSON.stringify(sceneDiskWallpaper)!==JSON.stringify(r.scan.wallpaper);
+      sceneDiskWallpaper=r.scan.wallpaper;
+      if(changed){const existing=new Map(config.items.map(i=>[i.id,i]));config.items=updated.map(i=>existing.has(i.id)?Object.assign(existing.get(i.id),i):i);if(!duringSwitch)itemsChanged();}
+      if(wallpaperChanged&&!duringSwitch&&config.background.useFolderWallpaper!==false)wallpaper.restore(sceneBackground(),true);
+      if(report)notify('场景已刷新 · '+displayedItems().filter(i=>i.sceneFile).length+' 个文件入口');
+    }catch(e){if(report)notify('刷新失败：'+e.message);}
+    finally{if(sceneScanning===owner)sceneScanning=null;}
   }
   function openNoteEditor() {
     openModal('快速笔记','<textarea id="compactNote" rows="8" aria-label="快速笔记"></textarea>',[{label:'取消'},{label:'保存',className:'primary-button',run:()=>{config.note=$('compactNote').value;closeModal();renderWidgets();debounceSave();}}]);
@@ -633,7 +705,7 @@
   }
 
   async function openStorage() {
-    const target = storage.directory;
+    const target = collectionDirectory();
     if ((await window.moyu.pathKind(target)).kind === 'folder') {
       const result = await window.moyu.openItem({ type: 'directory', target });
       if (result.ok) return;
@@ -654,7 +726,7 @@
         if(canceled)break;
         $('batchStatus').textContent=(done+1)+' / '+paths.length+'　'+itemName(source);
         try {
-          const file=await window.moyu.preparePath(source);
+          const file=await window.moyu.preparePath(source,currentSceneId());
           if(file.error)failures.push({source,error:file.error});else ready.push({...file,sourcePath:source});
         }catch(error){failures.push({source,error:error.message});}
         panel.querySelector('progress').value=++done;
@@ -680,6 +752,7 @@
     item.sourcePath ||= item.target;
     item.collected = true;
     item.target = file.target;
+    if(file.sceneFile){item.sceneFile=file.sceneFile;item.sceneAbsent=false;item.sceneHidden=false;}
     item.missing = false;
     itemsChanged();
     if (await saveNow()) showCollected(item);
@@ -689,7 +762,12 @@
     if (parentId && !getFolder(parentId)) return notify('目标收纳文件夹已移除');
     const { ready, failed, failures } = await prepareFiles(paths);
     if (!ready.length) return showFailures(failures,p=>addPaths(p,parentId,position,details));
-    for (const { target, kind, sourcePath, copied } of ready) {
+    for (const { target, kind, sourcePath, copied, sceneFile } of ready) {
+      if(sceneFile){
+        const existing=config.items.find(i=>i.sceneFile===sceneFile||i.target===target);
+        if(existing){Object.assign(existing,{sceneFile,sceneAbsent:false,sceneHidden:false,missing:false,target,parentId,...position});
+          if(details.name)existing.name=details.name;if(details.note)existing.note=details.note;continue;}
+      }
       config.items.push({
         id: uid(),
         name: details.name || itemName(target),
@@ -698,6 +776,7 @@
         target,
         sourcePath,
         collected: copied,
+        ...(sceneFile?{sceneFile,sceneAbsent:false,sceneHidden:false}:{}),
         parentId,
         ...position,
       });
@@ -711,7 +790,7 @@
   }
 
   const explorer = createExplorer({
-    getConfig: () => config,
+    getConfig: () => ({...config,items:displayedItems()}),
     iconFor,
     loadIcons,
     openItem,
@@ -782,7 +861,7 @@
 
   function openAddItem() {
     if (searchQuery) clearSearch();
-    const hint = storage.directory
+    const hint = collectionDirectory()
       ? '图片、文档等会复制到收纳目录，应用仍从原位置打开。'
       : '当前仅保存快捷方式，可在“设置 → 数据”中开启文件收纳。';
     const body = `<div class="form-row"><label for="newType">项目类型</label>
@@ -791,7 +870,7 @@
       <div class="form-row" id="targetRow">
         <label for="newTarget">文件路径</label>
         <div style="display:flex;gap:7px"><input id="newTarget" placeholder="选择文件或输入完整路径"/><button class="secondary-button" id="chooseTarget">选择</button></div>
-        <div class="form-help" id="storageHint" title="${escAttr(storage.directory)}">${hint}</div>
+        <div class="form-help" id="storageHint" title="${escAttr(collectionDirectory())}">${hint}</div>
       </div>
       <div class="form-row"><label for="newName">显示名称</label><input id="newName" placeholder="留空则自动使用文件名" /></div>
       <div class="form-row"><label for="newNote">备注</label><textarea id="newNote" placeholder="可选，例如文件用途"></textarea></div>`;
@@ -916,7 +995,7 @@
   function openEditItem(item) {
     openModal(
       '编辑项目',
-      `<div class="form-row"><label>显示名称</label><input id="editName" value="${escAttr(item.name)}" /></div><div class="form-row"><label>备注</label><textarea id="editNote">${escapeHtml(item.note || '')}</textarea></div><div class="form-row"><label>目标路径或网址</label><input id="editTarget" value="${escAttr(item.target || '')}" ${item.type === 'folder' || item.type === 'internal' ? 'disabled' : ''} /></div>${!['folder','internal','url'].includes(item.type)?'<p class="form-help">'+(item.collected?'当前打开的是收纳副本':'当前打开的是原位置或外部引用')+' · 来源：'+escapeHtml(item.sourcePath||'原位置未知')+'</p>':''}`,
+      `<div class="form-row"><label>显示名称</label><input id="editName" value="${escAttr(item.name)}" /></div><div class="form-row"><label>备注</label><textarea id="editNote">${escapeHtml(item.note || '')}</textarea></div><div class="form-row"><label>目标路径或网址</label><input id="editTarget" value="${escAttr(item.target || '')}" ${item.type === 'folder' || item.type === 'internal' || item.sceneFile ? 'disabled' : ''} /></div>${!['folder','internal','url'].includes(item.type)?'<p class="form-help">'+(item.sceneFile?'当前场景文件':item.collected?'当前打开的是收纳副本':'当前打开的是原位置或外部引用')+' · 来源：'+escapeHtml(item.sourcePath||'原位置未知')+'</p>':''}`,
       [
         { label: '取消', className: 'secondary-button' },
         {
@@ -955,7 +1034,6 @@
   }
 
   function showProfileSearch(owner) {
-    if(scene==='demo') return notify('演示模式已暂停搜索');
     hideMenu();
     closeProfileSearch();
     quickSearch.classList.remove('hidden');
@@ -1062,7 +1140,6 @@
   quickSearch.oncontextmenu = (e) => e.stopPropagation();
 
   function focusSearch() {
-    if(scene==='demo') return notify('演示模式已暂停搜索');
     hideMenu();
     if (explorer.visible()) explorer.minimize();
     openInternal('search');
@@ -1213,7 +1290,7 @@
     player.mount(
       widgets.querySelector('.widget.video'),
       config.widgets.find((w) => w.type === 'video'),
-      scene!=='normal'||compact()||mediaPaused||retainVideo
+      compact()||mediaPaused||retainVideo
     );
     renderUsername();
     renderTodoList();
@@ -1276,7 +1353,7 @@
   function updateRecent() {
     const container = widgets.querySelector('.recent .widget-body');
     if (!container) return;
-    const entries = config.recent.map((e) => itemById(e.id)).filter(Boolean);
+    const entries = config.recent.map((e) => itemById(e.id)).filter(i=>i&&!i.sceneHidden&&!i.sceneAbsent);
     container.innerHTML = entries.length
       ? entries
           .map(
@@ -1415,7 +1492,7 @@
     }
   }
   function saveBoxes(next, resized) {
-    if((compact()||scene!=='normal') && resized!== "video") return layoutDesktop();
+    if(compact() && resized!== "video") return layoutDesktop();
     const width = desktop.clientWidth,
       height = desktop.clientHeight;
     for (const box of next) {
@@ -1504,7 +1581,7 @@
     const header = el.querySelector('.widget-header');
     const action = el.querySelector('.utility-handle');
     const floating = widget.type === 'video';
-    const locked = () => (floating ? player.maximized() : config.desktop.locked||compact()||scene!=='normal');
+    const locked = () => (floating ? player.maximized() : config.desktop.locked||compact());
     // A drag starting on a launcher must not also click it on release.
     let dragged = false;
     if (action) {
@@ -1618,7 +1695,7 @@
   function updateFavorites() {
     const list = widgets.querySelector('.favorites .widget-body');
     if (!list) return;
-    const entries = config.pinnedIds.map(itemById).filter(Boolean);
+    const entries = config.pinnedIds.map(itemById).filter(i=>i&&!i.sceneHidden&&!i.sceneAbsent);
     const hint = '拖入项目，或右键项目选择固定';
     list.innerHTML =
       entries
@@ -1824,6 +1901,7 @@
         <h3>桌面外观</h3>
         <button class="reset-link" id="resetBg">${glyph('reset')}恢复默认背景</button>
       </div>
+      ${sceneCatalog.active?`<label class="switch-row scene-wallpaper-option"><span>跟随场景文件夹壁纸<small>${sceneDiskWallpaper?'当前检测到：'+escapeHtml(sceneDiskWallpaper.name):'将图片、GIF 或视频命名为 壁纸 / wallpaper 放入当前场景文件夹，即可自动使用。'}</small></span><input type="checkbox" id="followSceneWallpaper" ${bg.useFolderWallpaper!==false?'checked':''}></label>`:''}
       <div class="appearance-fields">
         <div class="form-row">
           <label for="username">用户名</label>
@@ -1866,6 +1944,7 @@
   function layoutSettings() {
     const d = config.desktop;
     return `<div class="preference-list layout-settings">
+      <div class="preference-row"><div><label for="desktopMode">当前场景布局</label><small>每个场景独立设置，不影响其他桌面。</small></div><select id="desktopMode"><option value="desktop" ${d.mode==='desktop'?'selected':''}>标准桌面</option><option value="workbench" ${d.mode==='workbench'?'selected':''}>办公工作台</option></select></div>
       <section class="window-settings">
         <div class="width-row">
           <div class="window-title">桌面大小<span id="sizeReadout"></span><button class="reset-link" id="resetWindow" title="桌面归位（Ctrl+Shift+Home）">${glyph('reset')}归位</button></div>
@@ -1910,7 +1989,7 @@
     return `<div class="preference-list data-settings">
       <div class="storage-panel">
         <div class="storage-heading">
-          <div>${glyph('folder')}本地收纳目录</div>
+          <div>${glyph('folder')}本地收纳根目录</div>
           <div class="storage-actions">
             ${enabled ? '<button class="secondary-button" id="openStorage">打开目录</button>' : ''}
             ${enabled || storage.error ? '<button class="secondary-button" id="disableStorage">停用</button>' : ''}
@@ -1918,14 +1997,14 @@
           </div>
         </div>
         <div class="storage-path" title="${escAttr(path)}">${escapeHtml(path)}</div>
-        <div class="form-help">启用后，新添加的图片、文档等会自动复制，原件保留。应用、快捷方式和文件夹仍从原位置打开。</div>
+        <div class="form-help">当前场景收纳位置：${escapeHtml(collectionDirectory()||'未设置')}。${sceneCatalog.active?'更换根目录前，请通过场景管理返回兼容桌面。':''}普通文件复制到当前场景；应用或外部文件夹默认保留原路径，快捷方式仅在当前桌面。</div><button id="manageScenes" class="secondary-button">管理桌面场景</button>
       </div>
       <div class="preference-row">
-        <div>导出桌面配置<small>保存桌面布局、弹窗样式、笔记和项目路径，不复制原文件。</small></div>
+        <div>导出桌面配置<small>保存当前场景的桌面布局、弹窗样式、笔记和项目路径，不复制原文件。</small></div>
         <button class="secondary-button" id="exportConfig" aria-label="导出桌面配置">导出配置</button>
       </div>
       <div class="preference-row">
-        <div>导入桌面配置<small>使用所选配置文件替换当前桌面设置和内容。</small></div>
+        <div>导入桌面配置<small>使用所选配置文件替换当前场景设置和内容，其他场景不变。</small></div>
         <button class="secondary-button" id="importConfig" aria-label="导入桌面配置">导入配置</button>
       </div>
       <div class="preference-row">
@@ -2003,40 +2082,53 @@
       }
       // Commit a file only after the image or the first video frame has loaded.
       async function selectFile(file) {
-        const type = wallpaper.typeOf(file);
-        if (!type) {
-          wallpaper.cancel();
-          notify('请选择图片、GIF、MP4 或 WebM 等本地壁纸文件');
-          display(typeSelect.value);
-          return;
-        }
-        fileInput.value = file;
-        $('chooseBg').textContent = '加载中…';
-        const loading = Promise.resolve(wallpaper.show({ ...bg, type, [type]: file }));
-        pendingWallpaper = loading;
-        const ok = await loading;
-        if (pendingWallpaper !== loading) return;
-        pendingWallpaper = null;
-        if (ok === null || bg !== config.background) return;
-        if (ok) {
-          bg.type = type;
-          bg[type] = file;
-          debounceSave();
-        }
-        if (typeSelect.isConnected) display(ok ? type : typeSelect.value);
+        const type=wallpaper.typeOf(file);
+        if(!type){wallpaper.cancel();notify('请选择图片、GIF、MP4 或 WebM 等本地壁纸文件');display(typeSelect.value);return;}
+        const id=currentSceneId(),version=++wallpaperSelectionVersion;
+        fileInput.value=file;
+        $('chooseBg').textContent='加载中…';
+        let operation;
+        operation=(async()=>{
+          try {
+            const prepared=await window.moyu.sceneWallpaper(file,id);
+            if(version!==wallpaperSelectionVersion||pendingWallpaper!==operation||id!==currentSceneId()||bg!==config.background)return null;
+            if(!prepared.ok){notify('保存场景壁纸失败：'+prepared.error);return false;}
+            const ok=await wallpaper.show({...bg,type,[type]:prepared.target});
+            if(version!==wallpaperSelectionVersion||pendingWallpaper!==operation||bg!==config.background||id!==currentSceneId())return null;
+            if(ok){
+              bg.type=type;bg[type]=prepared.target;bg.useFolderWallpaper=false;
+              if(prepared.name){bg.sceneAssets={...(bg.sceneAssets||{}),[type]:prepared.name};}
+              if($('followSceneWallpaper'))$('followSceneWallpaper').checked=false;
+            }
+            return ok;
+          }catch(e){notify('壁纸加载失败：'+e.message);return false;}
+        })();
+        pendingWallpaper=operation;
+        const ok=await operation;
+        if(pendingWallpaper!==operation)return;
+        pendingWallpaper=null;
+        if(bg!==config.background)return;
+        if(ok)debounceSave();
+        if(typeSelect.isConnected)display(ok?type:bg.type);
       }
       display(bg.type);
+      on('followSceneWallpaper','change',e=>{
+        ++wallpaperSelectionVersion;wallpaper.cancel();
+        bg.useFolderWallpaper=e.target.checked;
+        wallpaper.restore(sceneBackground(),true);
+        debounceSave();
+      });
       adjust();
       $('bgFit').value = bg.fit === 'contain' ? 'contain' : 'cover';
       on('bgType', 'change', () => {
         const type = typeSelect.value;
-        wallpaper.cancel();
+        ++wallpaperSelectionVersion;wallpaper.cancel();
         display(type);
         if (wallpaper.format(type)) {
           if (bg[type]) selectFile(bg[type]);
           return;
         }
-        bg.type = type;
+        bg.type = type;bg.useFolderWallpaper=false;if($('followSceneWallpaper'))$('followSceneWallpaper').checked=false;
         wallpaper.show(bg);
       });
       on('chooseBg', 'click', async () => {
@@ -2071,11 +2163,11 @@
       on('themeName', 'input', (e) => (bg.themeName = e.target.value));
       on('bgColor', 'input', (e) => {
         bg.color = e.target.value;
-        wallpaper.show(bg);
+        wallpaper.show(sceneBackground());
       });
       on('bgColor2', 'input', (e) => {
         bg.color2 = e.target.value;
-        wallpaper.show(bg);
+        wallpaper.show(sceneBackground());
       });
       on('bgBlur', 'input', (e) => {
         bg.blur = e.target.value;
@@ -2086,6 +2178,7 @@
         adjust();
       });
       on('resetBg', 'click', () => {
+        ++wallpaperSelectionVersion;wallpaper.cancel();
         config.background = {
           type: 'twilight',
           color: '#111827',
@@ -2098,6 +2191,7 @@
           opacity: 1,
           overlay: 0.12,
           themeName: '暮色山湖',
+          useFolderWallpaper:false,
         };
         wallpaper.show(config.background);
         debounceSave();
@@ -2106,6 +2200,7 @@
     }
     if (tab === 'layout') {
       syncWindowControls();
+      on('desktopMode','change',e=>{config.desktop.mode=e.target.value;layoutDesktop();debounceSave();});
       on('customSize', 'submit', (event) => {
         event.preventDefault();
         applyWindowSize();
@@ -2153,7 +2248,7 @@
         if (result.canceled) return;
         if (result.error) return notify(result.error);
         const wasEnabled = Boolean(storage.directory);
-        storage = result;
+        storage = result;sceneCatalog=await window.moyu.sceneInfo();
         if ($('chooseStorage')) {
           $('settingsContent').innerHTML = dataSettings();
           wireSettings('data');
@@ -2169,6 +2264,7 @@
       on('chooseStorage', 'click', () => changeStorage(false));
       on('disableStorage', 'click', () => changeStorage(true));
       on('openStorage', 'click', openStorage);
+      on('manageScenes','click',sceneMenu);
       on('exportConfig', 'click', async () => {
         const result = await window.moyu.exportConfig(config);
         if (result.ok) notify('桌面配置已导出');
@@ -2212,9 +2308,9 @@
           await saveQueue;
           const r=await window.moyu.replaceConfig(config,next);
           if(!r.ok) return notify('替换失败：'+r.error);
-          player.reset(); config=r.config; undoMove=null; scene='normal'; closeModal();
+          player.reset(); config=r.config; undoMove=null;closeModal();
           await window.moyu.configureWindow(config.desktop.window);
-          renderAll(); checkMissing(); notify('已替换桌面，恢复点可在设置中查看');
+          await refreshSceneFiles(false,true);renderAll(); checkMissing(); notify('已替换桌面，恢复点可在设置中查看');
         } finally {busy=false;modalLayer.inert=false;}
       }}
     ]);
@@ -2372,7 +2468,7 @@
     searchQuery = '';
     pageIndex = 0;
     upgradeAppearance();
-    wallpaper.restore(config.background);
+    wallpaper.restore(sceneBackground());
     renderWidgets();
   }
   function clearSearch() {
@@ -2479,7 +2575,8 @@
       return resetWindow();
     }
     if ((e.ctrlKey || e.metaKey) && modalLayer.classList.contains('hidden') && config) {
-      if (e.key.toLowerCase() === 'k') {
+      if(e.shiftKey&&e.key.toLowerCase()==='s'){e.preventDefault();sceneMenu();}
+      else if (e.key.toLowerCase() === 'k') {
         e.preventDefault();
         focusSearch();
       } else if(e.key.toLowerCase()==='z'&&!e.target.closest('input,textarea,[contenteditable]')) {e.preventDefault();undoOrganize();
@@ -2491,13 +2588,12 @@
     }
   });
   window.moyu.onNotice(notify);
-  window.moyu.onTrayAction(action=>{if(action==='quit')quitApp();else if(action==='center')resetWindow();else if(action==='pause')pauseMedia();});
+  window.moyu.onTrayAction(action=>{if(action==='quit')quitApp();else if(action==='center')resetWindow();else if(action==='pause')pauseMedia();else if(action==='scenes')sceneMenu();});
   window.moyu.onRequestSave(async () => {
     if (config && (await saveNow())) notify('已保存布局。可右键桌面选择“退出软件”');
   });
   window.moyu.onInternalOpen(openInternal);
   function openInternal(id) {
-    if(scene==='demo' && ['note','recent','search','video','noteLauncher'].includes(id)) return notify('演示模式下已隐藏私人组件');
     if(compact() && id==='note') return openNoteEditor();
     if(compact() && id==='todo') return openTodoEditor();
     if(compact() && id==='calendar') return openCalendar();
@@ -2527,13 +2623,17 @@
   });
   (async () => {
     appRoot.inert = true;
-    [config, storage] = await Promise.all([window.moyu.loadConfig(), window.moyu.storageInfo()]);
+    [config,storage,sceneCatalog]=await Promise.all([window.moyu.loadConfig(),window.moyu.storageInfo(),window.moyu.sceneInfo()]);
+    await refreshSceneFiles(false,true);
     if (storage.error) notify(storage.error);
     renderAll();
     appRoot.inert = false;
     setInterval(updateClock, 1000);
+    setInterval(()=>{if(!busy&&modalLayer.classList.contains('hidden')&&quickSearch.classList.contains('hidden'))refreshSceneFiles();},2500);
+    window.addEventListener('focus',()=>{if(!busy&&modalLayer.classList.contains('hidden'))refreshSceneFiles();});
     const notice=await window.moyu.configNotice();
     if(notice) notify(notice,10000);
     checkMissing();
+    if(sceneCatalog.active)debounceSave();
   })();
 })();

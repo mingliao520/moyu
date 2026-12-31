@@ -70,7 +70,7 @@ function createWallpaper(layer, notify) {
 
   // Load offscreen before replacing the last usable background. Each new
   // selection cancels any unfinished load, including a pending config restore.
-  function show(bg) {
+  function show(bg,force=false) {
     cancelPending?.();
     adjust(bg);
     if (!format(bg.type)) {
@@ -93,7 +93,7 @@ function createWallpaper(layer, notify) {
       return false;
     }
     if (manuallyPaused && bg.type==='gif') {paint(twilight);return true;}
-    if (current?.src === url) return true;
+    if (!force && current?.src === url) return true;
     const isVideo = bg.type === 'video';
     const media = document.createElement(isVideo ? 'video' : 'img');
     media.draggable = false;
@@ -142,18 +142,19 @@ function createWallpaper(layer, notify) {
     });
   }
 
-  async function restore(bg) {
+  async function restore(bg,force=false) {
     // Older configurations stored animated GIFs as ordinary image files.
     if (bg.type === 'image' && typeOf(bg.image) === 'gif') {
       bg.gif = bg.image;
       bg.image = '';
       bg.type = 'gif';
     }
-    if ((await show(bg)) === false) paint(twilight);
+    if ((await show(bg,force)) === false) paint(twilight);
   }
 
   return {
     adjust,
+    resetPause:()=>{manuallyPaused=false;},
     pause:()=>{manuallyPaused=true;if(current instanceof HTMLVideoElement)current.pause();else if(current&&typeOf(current.src)==='gif')paint(twilight);},
     resume:bg=>{manuallyPaused=false;show(bg);syncPlayback();},
     show,

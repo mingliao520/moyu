@@ -385,3 +385,4 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 .calendar.week-view .calendar-grid {min-height:0}
 .todo.summary-view .todo-form {height:26px}
 .todo.summary-view .todo-list {overflow:hidden}
+.brand-sub {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

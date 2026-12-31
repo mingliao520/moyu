@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, screen, Tray, Menu, nativeIm
 const path = require('path');
 const fs = require('fs');
 const { createConfigStore, validateConfig, atomicWrite } = require('./src/config-store');
+const { createSceneService, safeName } = require('./src/scenes');
 const popupStyles = require('./src/popup');
 const { checkDirectory, preparePath, storageError, repairCandidates } = require('./src/storage');
 const { pathToFileURL } = require('node:url');
@@ -77,11 +78,45 @@ function readStorage() {
   }
 }
 let storage;
-let configStore, tray, initialConfig;
-function readConfig() { return configStore.recover(); }
-function saveConfig(value) {
-  try { configStore.save(value); setTray(value.settings?.trayEnabled !== false); return { ok: true }; }
-  catch (error) { return { ok: false, error: error.message }; }
+let configStore, legacyStore, sceneService, activeScene=null, tray, initialConfig, sceneNotice='';
+const sceneId=()=>activeScene?.id||'legacy';
+function assertScene(id) {
+  if(id!==undefined && id!==sceneId())throw Error('场景已切换，拒绝写入其他桌面');
+  if(activeScene)sceneService.validate(storage.directory,activeScene);
+}
+function storageInfo() {
+  return {...storage, activeDirectory:activeScene?.folder||storage.directory, sceneId:sceneId()};
+}
+function sceneInfo() {
+  try {return {ok:true,root:storage.directory,active:activeScene,scenes:sceneService.list(storage.directory)};}
+  catch(e){return {ok:false,root:storage.directory,active:activeScene,scenes:[],error:e.message};}
+}
+function readConfig() {
+  if(activeScene) {
+    const opened=sceneService.open(storage.directory,activeScene);
+    configStore=opened.store;activeScene=opened.scene;sceneNotice=sceneNotice||opened.store.notice();
+    return opened.config;
+  }
+  return legacyStore.recover();
+}
+function activateScene(id) {
+  let opened;
+  if(id==='legacy') opened={scene:null,store:legacyStore,config:legacyStore.recover()};
+  else {
+    const next=sceneService.list(storage.directory).find(s=>s.id===id);
+    if(!next)throw Error('场景不存在或目录未连接');
+    opened=sceneService.open(storage.directory,next);
+  }
+  // Do not change the active writer until the target is readable and the
+  // selection is persisted successfully.
+  sceneService.select(storage.directory,opened.scene);
+  configStore=opened.store;activeScene=opened.scene;sceneNotice=opened.store.notice();
+  setTray(opened.config.settings?.trayEnabled!==false);
+  return {ok:true,config:opened.config,scene:sceneInfo(),storage:storageInfo(),notice:sceneNotice};
+}
+function saveConfig(value,id) {
+  try {assertScene(id);configStore.save(value);setTray(value.settings?.trayEnabled!==false);return {ok:true};}
+  catch(error){return {ok:false,error:error.message};}
 }
 function summon() {
   if (!mainWindow) return;
@@ -99,6 +134,7 @@ function setTray(enabled) {
       {label:'唤回桌面',click:summon},
       {label:'居中归位',click:()=>{summon(); mainWindow?.webContents.send('tray:action','center');}},
       {label:'暂停媒体',click:()=>mainWindow?.webContents.send('tray:action','pause')},
+      {label:'切换桌面场景',click:()=>{summon();mainWindow?.webContents.send('tray:action','scenes');}},
       {label:'退出软件',click:()=>mainWindow?.webContents.send('tray:action','quit')}
     ]));
   } catch { tray = null; }
@@ -141,9 +177,15 @@ if (!primary) app.quit();
 else {
 app.on('second-instance', summon);
 app.whenReady().then(() => {
-  configStore = createConfigStore(app.getPath('userData'), defaultConfig, mergeConfig);
-  initialConfig = readConfig();
-  storage = readStorage();
+  legacyStore=createConfigStore(app.getPath('userData'),defaultConfig,mergeConfig);
+  configStore=legacyStore;
+  sceneService=createSceneService(app.getPath('userData'),defaultConfig,mergeConfig);
+  storage=readStorage();
+  try {
+    const selected=sceneService.selected(storage.directory);
+    if(selected) {const opened=sceneService.open(storage.directory,selected);configStore=opened.store;activeScene=opened.scene;sceneNotice=opened.store.notice();}
+  } catch(e){sceneNotice='场景目录暂不可用，已打开兼容桌面，原场景文件没有修改：'+e.message;}
+  try{initialConfig=readConfig();}catch(e){activeScene=null;configStore=legacyStore;sceneNotice='场景配置无法读取，已打开兼容桌面：'+e.message;initialConfig=legacyStore.recover();}
   createWindow();
   setTray(initialConfig.settings.trayEnabled !== false);
   const fitWindow = () => desktopWindow.fit();
@@ -168,8 +210,25 @@ handleDesktop('window:configure', (_event, options) => desktopWindow.configure(o
 handleDesktop('window:drag', (_event, command, edge) => desktopWindow.move(command, edge));
 handleDesktop('video:control', (_event, command, data) => videoView.control(command, data));
 handleDesktop('config:load', () => readConfig());
-handleDesktop('config:notice', () => configStore.notice());
-handleDesktop('config:save', (_event, value) => saveConfig(value));
+handleDesktop('config:notice', () => sceneNotice||configStore.notice());
+handleDesktop('config:save', (_event,value,id) => saveConfig(value,id));
+handleDesktop('scene:info',()=>sceneInfo());
+handleDesktop('scene:switch',(_event,id,from)=>{try{assertScene(from);return activateScene(id);}catch(e){return {ok:false,error:e.message};}});
+handleDesktop('scene:create',async (_event,options,from,current)=>{
+  try {assertScene(from);if(!storage.directory)throw Error('请先设置本地收纳目录');
+    const name=safeName(options?.name);
+    let existingFolder;
+    if(options?.attach){const p=await dialog.showOpenDialog(mainWindow,{title:'选择收纳目录中的现有子文件夹',defaultPath:storage.directory,properties:['openDirectory']});if(p.canceled||!p.filePaths[0])return {ok:false,canceled:true};existingFolder=p.filePaths[0];}
+    assertScene(from);
+    sceneService.ensureDefault(storage.directory,mergeConfig(validateConfig(current)),name);
+    const created=sceneService.create(storage.directory,name,options?.template,current.desktop?.window,existingFolder);
+    return activateScene(created.id);
+  }catch(e){return {ok:false,error:e.message};}
+});
+handleDesktop('scene:rename',(_event,id,name)=>{try{const target=sceneService.list(storage.directory).find(s=>s.id===id);if(!target)throw Error('场景不存在');const renamed=sceneService.rename(storage.directory,target,name);if(activeScene?.id===id)activeScene=renamed;return sceneInfo();}catch(e){return {ok:false,error:e.message};}});
+handleDesktop('scene:open-folder',async (_event,id)=>{try{const target=sceneService.list(storage.directory).find(s=>s.id===id);if(!target)throw Error('场景不存在');sceneService.validate(storage.directory,target);const error=await shell.openPath(target.folder);return error?{ok:false,error}:{ok:true};}catch(e){return {ok:false,error:e.message};}});
+handleDesktop('scene:scan',async (_event,id)=>{try{assertScene(id);if(!activeScene)return {ok:true,scan:null};return {ok:true,scan:await sceneService.scan(storage.directory,activeScene)};}catch(e){return {ok:false,error:e.message};}});
+handleDesktop('scene:wallpaper',async (_event,source,id)=>{try{assertScene(id);if(!activeScene)return {ok:true,target:source};return {ok:true,...await sceneService.collectWallpaper(storage.directory,activeScene,source)};}catch(e){return {ok:false,error:e.message};}});
 handleDesktop('system:info', () => ({ platform: process.platform, arch: process.arch, version: app.getVersion(), userData: app.getPath('userData') }));
 handleDesktop('dialog:files', async (_event, options = {}) => {
   const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', ...(options.multiple ? ['multiSelections'] : [])], filters: options.filters || [] });
@@ -179,9 +238,10 @@ handleDesktop('dialog:folder', async () => {
   const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] });
   return result.canceled ? null : result.filePaths[0];
 });
-handleDesktop('storage:info', () => storage);
+handleDesktop('storage:info', () => storageInfo());
 handleDesktop('storage:choose', async (_event, disable) => {
   try {
+    if(activeScene)throw Error('请先保存并返回兼容桌面，再更换或停用本地收纳根目录');
     let directory = '';
     if (disable !== true) {
       const result = await dialog.showOpenDialog(mainWindow, {
@@ -192,12 +252,12 @@ handleDesktop('storage:choose', async (_event, disable) => {
     }
     safeWrite(storageFile(), { directory });
     storage = { directory };
-    return storage;
+    return storageInfo();
   } catch (error) { return { error: '无法设置收纳目录，' + storageError(error) }; }
 });
-handleDesktop('storage:prepare', async (_event, source) => {
+handleDesktop('storage:prepare', async (_event, source, id) => {
   if (storage.error) return { error: storage.error };
-  try { return await preparePath(source, storage.directory); }
+  try {assertScene(id);const result=await preparePath(source,activeScene?.folder||storage.directory);if(activeScene&&path.relative(activeScene.folder,path.dirname(result.target))==='')result.sceneFile=path.basename(result.target);return result;}
   catch (error) { return { error: storageError(error) }; }
 });
 handleDesktop('storage:repair', async (_event, oldRoot,newRoot,items)=>{
@@ -245,14 +305,14 @@ handleDesktop('config:import', async () => {
   try { const value = validateConfig(JSON.parse(fs.readFileSync(result.filePaths[0], 'utf8')), true); return { ok: true, config: mergeConfig(value) }; } catch (error) { return { ok: false, error: '拒绝导入：' + error.message }; }
 });
 handleDesktop('config:snapshot', (_event, value) => {
-  try { return {ok:true, id:configStore.snapshot(mergeConfig(validateConfig(value)))}; } catch(e) { return {ok:false,error:e.message}; }
+  try { assertScene();return {ok:true, id:configStore.snapshot(mergeConfig(validateConfig(value)))}; } catch(e) { return {ok:false,error:e.message}; }
 });
-handleDesktop('config:list', () => configStore.list());
+handleDesktop('config:list', () => {assertScene();return configStore.list();});
 handleDesktop('config:preview', (_event,id) => {
-  try { return {ok:true,config:configStore.preview(id)}; } catch(e) { return {ok:false,error:e.message}; }
+  try { assertScene();return {ok:true,config:configStore.preview(id)}; } catch(e) { return {ok:false,error:e.message}; }
 });
 handleDesktop('config:replace', (_event,current,next) => {
-  try { const config=configStore.replace(current,next); setTray(config.settings.trayEnabled!==false); return {ok:true,config}; } catch(e) { return {ok:false,error:e.message}; }
+  try { assertScene();const config=configStore.replace(current,next); setTray(config.settings.trayEnabled!==false); return {ok:true,config}; } catch(e) { return {ok:false,error:e.message}; }
 });
 handleDesktop('app:reload', () => { if (mainWindow) mainWindow.reload(); return { ok: true }; });
 handleDesktop('app:quit', () => { if (mainWindow) { mainWindow.__allowClose = true; mainWindow.close(); } app.quit(); return { ok: true }; });
