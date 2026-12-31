@@ -1,5 +1,6 @@
 // Run via Electron so that the preload, config IPC and real app quit path are all exercised.
 const { app, BrowserWindow } = require('electron');
+const {noteText,writeNote}=require('./note-test-helpers');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -29,21 +30,22 @@ const timeout = setTimeout(() => {
 }, 20000);
 app.on('web-contents-created', (_event, contents) => {
   contents.once('did-finish-load', async () => {
+    if(!contents.getURL().endsWith('/src/index.html'))return;
     try {
       // Headless environments can initially report a 1x1 work area.
       BrowserWindow.fromWebContents(contents).setContentSize(1366, 768);
       await contents.executeJavaScript(`new Promise(resolve => {
-        const ready = () => innerWidth >= 760 && document.querySelector('.note-area')?.clientWidth > 120 ? resolve(true) : setTimeout(ready, 30);
+        const ready = () => innerWidth >= 760 && document.querySelector('.calendar-grid')?.clientWidth > 120 ? resolve(true) : setTimeout(ready, 30);
         ready();
       })`);
       const result = await contents.executeJavaScript(`(() => {
         const days = document.querySelectorAll('.calendar-grid b');
         const grid = document.querySelector('.calendar-grid');
-        const note = document.querySelector('.note-area');
-        return [days.length, grid.scrollHeight <= grid.clientHeight, note.scrollHeight <= note.clientHeight, note.value];
+        return [days.length, grid.scrollHeight <= grid.clientHeight];
       })()`);
       assert.ok(result[0] >= 28 && result[0] <= 31);
-      assert.deepEqual(result.slice(1), [true, true, '原有内容']);
+      assert.deepEqual(result.slice(1), [true]);
+      assert.equal(await noteText(),'原有内容');
       const edges = await contents.executeJavaScript(`(() => {
         const find=s=>document.querySelector(s);
         const bounds=find('#desktop').getBoundingClientRect();
@@ -82,9 +84,7 @@ app.on('web-contents-created', (_event, contents) => {
         find('.todo .widget-hide').click();
         find('#todoLauncherButton').click();
         result.push(document.activeElement.className);
-        find('.note .widget-collapse').click();
-        find('#noteLauncherButton').click();
-        result.push(document.activeElement.className,find('.note-area').value);
+        // Independent note-window behavior is tested in notes-smoke.js.
         const dataTransfer=new DataTransfer();
         dataTransfer.setData('text/moyu-item','virtual');
         find('#desktopItems').dispatchEvent(new DragEvent('drop',{clientX:1150,clientY:innerHeight-1,dataTransfer,bubbles:true,cancelable:true}));
@@ -98,8 +98,6 @@ app.on('web-contents-created', (_event, contents) => {
         ['virtual', 'link'],
         true,
         'todo-input',
-        'note-area',
-        '原有内容',
         true,
       ]);
       const utilities = await contents.executeJavaScript(`(() => {
@@ -147,7 +145,7 @@ app.on('web-contents-created', (_event, contents) => {
         type('快速');
         values.push(find('.match-name').textContent,find('#searchInput').value,find('.desktop-item').dataset.id);
         key(input,'Enter');
-        values.push(popup.classList.contains('hidden'),document.activeElement.className);
+        values.push(popup.classList.contains('hidden'));
         search();
         type('nothing found');
         values.push(!!find('.profile-no-match'));
@@ -169,7 +167,6 @@ app.on('web-contents-created', (_event, contents) => {
         '',
         'virtual',
         true,
-        'note-area',
         true,
         true,
         'profileButton',
@@ -285,10 +282,8 @@ app.on('web-contents-created', (_event, contents) => {
         return values;
       })()`);
       assert.deepEqual(names, ['用户', '海风', '用户', '小鱼 <OK>', '小鱼 <OK>']);
+      await writeNote((await noteText())+'，退出前输入');
       await contents.executeJavaScript(`(() => {
-        const note = document.querySelector('.note-area');
-        note.value += '，退出前输入';
-        note.dispatchEvent(new Event('input'));
         document.getElementById('settingsButton').click();
         document.querySelector('.quit-button').click();
       })()`);

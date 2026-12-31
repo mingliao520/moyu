@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'"><title>快速笔记</title><link rel="stylesheet" href="note.css"></head>
+<body>
+<header aria-label="拖动笔记窗口">
+  <button id="pin" type="button" aria-label="置顶" aria-pressed="false" title="置顶"><span aria-hidden="true">📌</span></button>
+  <button id="close" type="button" aria-label="关闭" title="关闭">×</button>
+</header>
+<textarea id="text" class="note-area" aria-label="快速笔记" placeholder="记下此刻的想法…" spellcheck="false" hidden></textarea>
+<section id="onenote" hidden>
+  <div id="setup"><p>嵌入已安装的桌面版 OneNote</p><button id="list">选择运行中的 OneNote</button><button id="launch">启动 OneNote</button><div id="choices"></div><small id="message" role="status"></small></div>
+  <div id="stage" hidden aria-label="OneNote 窗口"></div>
+</section>
+<div id="error" role="alert" hidden></div>
+<script src="note-renderer.js"></script>
+</body></html>

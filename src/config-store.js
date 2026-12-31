@@ -3,12 +3,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const object = v => v && typeof v === 'object' && !Array.isArray(v);
-const keys = ['items','folders','desktop','background','widgets','todos','note','recent','settings','pinnedIds'];
+const keys = ['items','folders','desktop','background','widgets','todos','note','notes','recent','settings','pinnedIds'];
 function validateConfig(v, strict = true) {
   if (!object(v) || !keys.some(k => Object.hasOwn(v,k))) throw Error('不是桌面配置文件');
   if (v.version !== undefined && (!Number.isInteger(v.version) || v.version < 1 || v.version > 3)) throw Error('不支持的配置版本');
   if (strict && (!Number.isInteger(v.version) || !Array.isArray(v.items) || !object(v.desktop) || !Array.isArray(v.widgets))) throw Error('配置缺少必要字段');
-  for (const k of ['items','folders','widgets','todos','recent']) {
+  for (const k of ['items','folders','widgets','todos','notes','recent']) {
     if (k in v && (!Array.isArray(v[k]) || !v[k].every(object))) throw Error(k + ' 字段无效');
   }
   for (const k of ['desktop','background','settings']) if (k in v && !object(v[k])) throw Error(k + ' 字段无效');
@@ -25,6 +25,7 @@ function validateConfig(v, strict = true) {
   const folders = unique(v.folders, f => typeof f.name === 'string');
   unique(v.items, i => typeof i.name === 'string' && typeof i.target === 'string' &&
     ['folder','directory','url','exe','file','image','internal'].includes(i.type) && (!i.parentId || folders.has(i.parentId)));
+  unique(v.notes, n => typeof n.text === 'string' && ['text','onenote'].includes(n.kind));
   unique(v.todos, t => typeof t.text === 'string' && typeof t.done === 'boolean');
   if ((v.widgets || []).some(w => typeof w.type !== 'string')) throw Error('组件格式无效');
   return v;

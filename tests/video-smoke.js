@@ -8,6 +8,7 @@ const path = require('node:path');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moyu-video-'));
 app.setPath('userData', dir);
 app.disableHardwareAcceleration();
+fs.writeFileSync(path.join(dir,'desktop-config.json'),JSON.stringify({version:3,items:[],desktop:{},widgets:[{id:'note',type:'note',visible:false}]}));
 
 const fixture = `<!doctype html><meta charset="utf-8">
 <style>body{margin:0;background:#123;color:white}video{width:400px;height:500px;object-fit:cover}</style>

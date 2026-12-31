@@ -3,6 +3,8 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { canCollect, withinFolder } = require('./src/storage');
 contextBridge.exposeInMainWorld('moyu', {
+  notesControl:(command,data,id)=>ipcRenderer.invoke('notes:control',command,data,id),
+  onNotesState:callback=>ipcRenderer.on('notes:state',(_e,state)=>callback(state)),
   configureWindow: (options) => ipcRenderer.invoke('window:configure', options),
   dragWindow: (command, edge) => ipcRenderer.invoke('window:drag', command, edge),
   onWindowChanged: (callback) => ipcRenderer.on('window:changed', (_event, options) => callback(options)),

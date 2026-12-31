@@ -8,6 +8,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moyu-window-'));
 const file = path.join(dir, 'desktop-config.json');
 app.setPath('userData', dir);
 app.disableHardwareAcceleration();
+fs.writeFileSync(path.join(dir,'desktop-config.json'),JSON.stringify({version:3,items:[],desktop:{},widgets:[{id:'note',type:'note',visible:false}]}));
 // The real BrowserWindow receives pointer input. Supply a predictable work area
 // and global cursor even when running without an interactive display.
 let area = { x: 0, y: 0, width: 1366, height: 728 };

@@ -1,6 +1,7 @@
 // Run with npm run test:scenes on a machine with Electron and a graphical display.
 // Tests UI, IPC and on-disk scenes without launching the dummy .exe files.
 const {app,BrowserWindow}=require('electron');
+const {noteText,writeNote}=require('./note-test-helpers');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
@@ -14,6 +15,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const timeout=setTimeout(()=>{console.error('Scene smoke timed out');app.exit(1);},45000);
 const image=Buffer.from('R0lGODlhBAAEAPAAAIE98QAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFgAAACwAAAAABAAEAAACBISPCQUAIfkEABYAAAAsAAAAAAQABACA4X5JAAAAAgSEjwkFADs=','base64');
 app.on('web-contents-created',(_,wc)=>wc.once('did-finish-load',async()=>{
+  if(!wc.getURL().endsWith('/src/index.html'))return;
   try {
     const win=BrowserWindow.fromWebContents(wc);win.setContentSize(1366,768);
     const run=code=>wc.executeJavaScript(code);
@@ -32,7 +34,7 @@ app.on('web-contents-created',(_,wc)=>wc.once('did-finish-load',async()=>{
     fs.writeFileSync(path.join(a,'wallpaper.gif'),image);
     await until(()=>run(`!![...document.querySelectorAll('.desktop-item')].find(e=>e.title==='1.exe')`),'scene file 1');
     await until(()=>run(`decodeURIComponent(document.querySelector('#wallpaper img')?.src||'').includes('场景1/wallpaper.gif')`),'scene 1 wallpaper');
-    await run(`const n=document.querySelector('.note-area');n.value='场景一笔记';n.dispatchEvent(new Event('input',{bubbles:true}));`);
+    await writeNote('场景一笔记');
     await create('场景2','desktop');
     const b=path.join(root,'场景2');
     fs.writeFileSync(path.join(b,'2.exe'),'dummy');
@@ -40,14 +42,14 @@ app.on('web-contents-created',(_,wc)=>wc.once('did-finish-load',async()=>{
     await until(()=>run(`!![...document.querySelectorAll('.desktop-item')].find(e=>e.title==='2.exe')`),'scene file 2');
     await until(()=>run(`decodeURIComponent(document.querySelector('#wallpaper img')?.src||'').includes('场景2/壁纸.gif')`),'scene 2 wallpaper');
     assert.equal(await run(`[...document.querySelectorAll('.desktop-item')].some(e=>e.title==='1.exe')`),false);
-    assert.equal(await run('document.querySelector(".note-area").value'),'');
+    assert.equal(await noteText(),'');
     const info=await run('window.moyu.sceneInfo()');
     assert.ok(info.scenes.some(s=>s.name==='默认桌面'));
     const target=info.scenes.find(s=>s.name==='场景1');
     await menu();
     await run(`[...document.querySelectorAll('[data-switch-scene]')].find(b=>b.dataset.switchScene===${JSON.stringify(target.id)}).click()`);
     await until(()=>run(`!document.querySelector('#app').inert&&document.querySelector('#modeName')?.textContent==='场景1'`),'back to scene 1');
-    assert.equal(await run('document.querySelector(".note-area").value'),'场景一笔记');
+    assert.equal(await noteText(),'场景一笔记');
     await until(()=>run(`decodeURIComponent(document.querySelector('#wallpaper img')?.src||'').includes('场景1/wallpaper.gif')`),'restored wallpaper');
     assert.ok(await run(`[...document.querySelectorAll('.desktop-item')].some(e=>e.title==='1.exe')`));
     assert.equal(await run(`[...document.querySelectorAll('.desktop-item')].some(e=>e.title==='2.exe')`),false);

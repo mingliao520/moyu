@@ -211,7 +211,7 @@
   }
   const compact = () => desktop.clientWidth < 550 && desktop.clientHeight < 570;
   function visibleWidgets() {
-    return config.widgets.filter(w=>w.visible!==false && (!compact()||['profile','settings','add','search','todo','calendar','note','video'].includes(w.type)));
+    return config.widgets.filter(w=>w.type!=='note' && w.visible!==false && (!compact()||['profile','settings','add','search','todo','calendar','video'].includes(w.type)));
   }
   let wasCompact = false, responsiveSignature='';
   const shortWidget=(type,min)=>compact()||(boxes.find(b=>b.type===type)?.h??999)<min;
@@ -229,12 +229,10 @@
       el.classList.toggle('hidden',!box);
       if (box) setRect(el, box);
     });
-    const signature=[shortWidget('calendar',150),shortWidget('todo',115),shortWidget('note',82)].join(',');
+    const signature=[shortWidget('calendar',150),shortWidget('todo',115)].join(',');
     if(signature!==responsiveSignature){
       responsiveSignature=signature;renderCalendar();renderTodoList();
     }
-    const note=widgets.querySelector('.note .note-area');
-    if(note){note.readOnly=shortWidget('note',82);note.onclick=()=>{if(note.readOnly)openNoteEditor();};}
     widgets.querySelector('.calendar')?.classList.toggle('week-view',shortWidget('calendar',150));
     widgets.querySelector('.todo')?.classList.toggle('summary-view',shortWidget('todo',115));
     if ($('modeName')) {const label=sceneCatalog.active?currentSceneName():config.desktop.mode==='workbench'?'工作台':'我的桌面';$('modeName').textContent=label;$('modeName').title=label;}
@@ -497,8 +495,11 @@
         ? { label: '打开收纳目录', run: openStorage }
         : { label: '设置收纳目录', run: () => openSettings('data') },
       { label: '添加组件', run: () => widgetGallery(x, y) },
+      {label:'新建快速笔记',run:()=>noteAction('new')},
+      {label:'管理快速笔记',run:manageNotes},
+      {label:'嵌入 OneNote',run:()=>noteAction('onenote')},
       {label:'搜索项目',run:focusSearch},
-      ...(compact()?[{label:'快速笔记',run:openNoteEditor},{label:'今日待办',run:openTodoEditor}]:[]),
+      ...(compact()?[{label:'今日待办',run:openTodoEditor}]:[]),
       {label:'切换 / 管理桌面 · '+escapeHtml(currentSceneName()),shortcut:'Ctrl Shift S',run:sceneMenu},
       ...sceneCatalog.scenes.filter(s=>s.id!==currentSceneId()).slice(0,4).map(s=>({label:'切换到 '+escapeHtml(s.name),run:()=>switchToScene(s.id)})),
       ...(sceneCatalog.active?[{label:'刷新当前场景文件',run:()=>refreshSceneFiles(true)}]:[]),
@@ -719,9 +720,37 @@
     }catch(e){if(report)notify('刷新失败：'+e.message);}
     finally{if(sceneScanning===owner)sceneScanning=null;}
   }
-  function openNoteEditor() {
-    openModal('快速笔记','<textarea id="compactNote" rows="8" aria-label="快速笔记"></textarea>',[{label:'取消'},{label:'保存',className:'primary-button',run:()=>{config.note=$('compactNote').value;closeModal();renderWidgets();debounceSave();}}]);
-    $('compactNote').value=config.note;
+  window.moyu.onNotesState(state=>{
+    if(!config||state.scene!==currentSceneId())return;
+    config.notes=state.notes;
+    config.note=state.notes.find(n=>n.id==='note-primary')?.text||'';
+    config.widgets.find(w=>w.type==='note').visible=state.enabled;
+  });
+  async function noteAction(command,data){
+    const id=currentSceneId(),owner=config;
+    try{
+      const result=await window.moyu.notesControl(command,data,id);
+      if(owner!==config||id!==currentSceneId())return null;
+      if(!result.ok){notify('快速笔记：'+result.error,6000);return null;}
+      if(result.notes){config.notes=result.notes;config.note=result.notes.find(n=>n.id==='note-primary')?.text||'';}
+      if(typeof result.enabled==='boolean')config.widgets.find(w=>w.type==='note').visible=result.enabled;
+      return result;
+    }catch(e){notify('快速笔记：'+e.message);return null;}
+  }
+  async function manageNotes(){
+    const result=await noteAction('list');
+    if(!result)return;
+    const rows=result.notes;
+    openModal('快速笔记',`<div class="widget-gallery">${rows.map((n,i)=>`<div class="widget-card"><div><strong>${n.kind==='onenote'?'OneNote':escapeHtml(n.text.trim().split(/\r?\n/)[0].slice(0,48)||'空白笔记')}</strong><small>${n.open&&result.enabled?'已打开':'已关闭'}${n.pinned?' · 已置顶':''}</small></div><button class="secondary-button" data-note-open="${i}">${n.open&&result.enabled?'定位':'打开'}</button>${n.id!=='note-primary'?'<button class="secondary-button" data-note-delete="'+i+'">删除</button>':''}</div>`).join('')}</div>`,[
+      {label:'新建笔记',run:()=>{closeModal();noteAction('new');}},
+      {label:'嵌入 OneNote',run:()=>{closeModal();noteAction('onenote');}},
+      {label:'完成',className:'primary-button'}
+    ]);
+    for(const btn of modalLayer.querySelectorAll('[data-note-open]'))btn.onclick=()=>{closeModal();noteAction('open',{id:rows[+btn.dataset.noteOpen].id});};
+    for(const btn of modalLayer.querySelectorAll('[data-note-delete]'))btn.onclick=async()=>{
+      if(!confirm('永久删除这条笔记？关闭窗口则会保留内容。'))return;
+      if(await noteAction('delete',{id:rows[+btn.dataset.noteDelete].id}))manageNotes();
+    };
   }
   function openTodoEditor() {
     openModal('今日待办',`<form id="compactTodoForm"><input id="compactTodoInput" placeholder="添加待办"><button>添加</button></form><div id="compactTodos">${config.todos.map((t,i)=>`<label><input type="checkbox" data-todo="${i}" ${t.done?'checked':''}>${escapeHtml(t.text)}</label>`).join('')}</div>`,[{label:'完成'}]);
@@ -1212,7 +1241,7 @@
         add: openAddItem,
         newFolder: openNewFolder,
         todoLauncher: () => openInternal('todo'),
-        noteLauncher: () => openInternal('note'),
+        noteLauncher: () => noteAction('launch'),
       }[type];
     }
   }
@@ -1288,16 +1317,6 @@
           input.focus();
           debounceSave();
         };
-      } else if (type === 'note') {
-        body.innerHTML =
-          '<textarea class="note-area" aria-label="快速笔记" placeholder="记下此刻的想法…" spellcheck="false"></textarea>';
-        const area = body.querySelector('textarea');
-        area.value = config.note || '';
-        el.querySelector('.widget-title').onclick=()=>{if(shortWidget('note',82))openNoteEditor();};
-        area.oninput = () => {
-          config.note = area.value;
-          debounceSave();
-        };
       } else if (type === 'calendar') {
         tools.innerHTML = `<button class="today" title="回到本月">今</button>
           <button title="上个月" aria-label="上个月">${glyph('left')}</button>
@@ -1328,6 +1347,7 @@
       compact()||mediaPaused||retainVideo
     );
     nativeAppWidget.mount(widgets.querySelector('.widget.customApp'),config.widgets.find(w=>w.type==='customApp'));
+    noteAction('sync',{enabled:config.widgets.find(w=>w.type==='note').visible!==false,theme:config.settings.theme});
     renderUsername();
     renderTodoList();
     renderCalendar();
@@ -1460,7 +1480,7 @@
       date: '年月、日期和星期',
       calendar: '浏览整月与切换月份',
       todo: '记录任务和完成进度',
-      note: '随手记录，自动保存',
+      note: '独立浮动窗口，支持多个笔记与置顶',
       recent: '快速访问最近的项目',
       system: '版本与系统信息',
       profile: '用户名与桌面模式',
@@ -1472,11 +1492,11 @@
       customApp: '嵌入 Windows 应用真实窗口',
       newFolder: '创建收纳文件夹',
       todoLauncher: '一键打开待办事项',
-      noteLauncher: '一键打开快速笔记',
+      noteLauncher: '打开已关闭笔记或新建一个',
     };
     const cards = config.widgets
       .map((w) => {
-        const state = w.visible === false ? '添加' : w.collapsed ? '展开' : '定位';
+        const state = w.type==='note'?'新建':w.visible === false ? '添加' : w.collapsed ? '展开' : '定位';
         return `<div class="widget-card">
         <span class="widget-symbol symbol-${w.type}">${glyph(w.type)}</span>
         <div><strong>${titles[w.type]}</strong><small>${descriptions[w.type]}</small></div>
@@ -1497,6 +1517,7 @@
     for (const btn of modalLayer.querySelectorAll('[data-add-widget]')) {
       btn.onclick = () => {
         const w = config.widgets.find((v) => v.type === btn.dataset.addWidget);
+        if(w.type==='note'){closeModal();noteAction('new');return;}
         const fresh = w.visible === false && !w.position && !w.anchor && !w.size && !config.desktop.locked;
         if (fresh && !['video','customApp'].includes(w.type)) {
           const area = desktop.getBoundingClientRect();
@@ -2346,7 +2367,7 @@
     const oldIds=new Map(current.items.map(i=>[i.id,i])), newIds=new Set(next.items.map(i=>i.id));
     const added=next.items.filter(i=>!oldIds.has(i.id)),removed=current.items.filter(i=>!newIds.has(i.id)),changed=next.items.filter(i=>oldIds.has(i.id)&&JSON.stringify(oldIds.get(i.id))!==JSON.stringify(i));
     const labels=items=>items.slice(0,30).map(i=>escapeHtml(i.name)).join('、')+(items.length>30?' 等 '+items.length+' 项':'');
-    openModal(title,`<p>即将替换当前桌面：${current.items.length} → ${next.items.length} 个项目，${current.todos.length} → ${next.todos.length} 条待办，笔记 ${current.note.length} → ${next.note.length} 字。</p><p>${missing} 个路径暂时不可用。确认前不会修改配置；确认时先创建独立恢复点，磁盘原件不受影响。</p><div id="replacementDiff" class="hidden"><p>新增 ${added.length} 项：${labels(added)||'无'}</p><p>移除 ${removed.length} 项：${labels(removed)||'无'}</p><p>更新 ${changed.length} 项：${labels(changed)||'无'}</p><p>笔记：${current.note===next.note?'不变':'内容将替换'}</p></div>`,[
+    openModal(title,`<p>即将替换当前桌面：${current.items.length} → ${next.items.length} 个项目，${current.todos.length} → ${next.todos.length} 条待办，笔记 ${current.notes?.length||1} → ${next.notes?.length||1} 条。</p><p>${missing} 个路径暂时不可用。确认前不会修改配置；确认时先创建独立恢复点，磁盘原件不受影响。</p><div id="replacementDiff" class="hidden"><p>新增 ${added.length} 项：${labels(added)||'无'}</p><p>移除 ${removed.length} 项：${labels(removed)||'无'}</p><p>更新 ${changed.length} 项：${labels(changed)||'无'}</p><p>笔记：${JSON.stringify(current.notes)===JSON.stringify(next.notes)?'不变':'内容或位置将替换'}</p></div>`,[
       {label:'取消'},{label:'查看差异',run:()=>$('replacementDiff').classList.toggle('hidden')},
       {label:'确认替换',className:'primary-button',run:async()=>{
         if(!next.items.length && !confirm('导入的是空桌面，确定继续吗？')) return;
@@ -2637,13 +2658,13 @@
     }
   });
   window.moyu.onNotice(notify);
-  window.moyu.onTrayAction(action=>{if(action==='quit')quitApp();else if(action==='center')resetWindow();else if(action==='pause')pauseMedia();else if(action==='scenes')sceneMenu();});
+  window.moyu.onTrayAction(action=>{if(action==='quit')quitApp();else if(action==='center')resetWindow();else if(action==='pause')pauseMedia();else if(action==='scenes')sceneMenu();else if(action==='new-note')noteAction('new');else if(action==='notes')manageNotes();});
   window.moyu.onRequestSave(async () => {
     if (config && (await saveNow())) notify('已保存布局。可右键桌面选择“退出软件”');
   });
   window.moyu.onInternalOpen(openInternal);
   function openInternal(id) {
-    if(compact() && id==='note') return openNoteEditor();
+    if(id==='note') return noteAction('primary');
     if(compact() && id==='todo') return openTodoEditor();
     if(compact() && id==='calendar') return openCalendar();
     const widget = config.widgets.find((w) => w.type === id);

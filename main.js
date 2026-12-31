@@ -8,6 +8,8 @@ const shellMetadata=createShellMetadata({app});
 const popupStyles = require('./src/popup');
 const { checkDirectory, preparePath, storageError, repairCandidates } = require('./src/storage');
 const { pathToFileURL } = require('node:url');
+const {normalizeNotes,applyNotes}=require('./src/notes-model');
+const {createNoteWindows}=require('./src/note-windows');
 const { createNativeAppView } = require('./src/native-app-view');
 const { createVideoView } = require('./src/video-view');
 const { minimumSize, windowOptions, createDesktopWindow } = require('./src/desktop-window');
@@ -16,6 +18,7 @@ const desktopURL = pathToFileURL(path.join(__dirname, 'src/index.html')).href;
 let mainWindow;
 let videoView;
 let nativeAppView;
+let noteWindows;
 let nativeTransition=false;
 let desktopWindow;
 const isDev = process.argv.includes('--dev');
@@ -32,6 +35,7 @@ const defaultConfig = {
   })),
   todos: [],
   note: '',
+  notes: [],
   recent: [],
   settings: { theme: 'dark', confirmDelete: true, trayEnabled: true, username: '', ...popupStyles.normalize() }
 };
@@ -66,7 +70,7 @@ function mergeConfig(input) {
     if (launcherTypes.includes(defaults.type)) return { ...defaults, visible: showLaunchers };
     return { ...defaults };
   });
-  return result;
+  return applyNotes(result,normalizeNotes(source.notes,result.note,result.widgets.find(w=>w.type==='note')));
 }
 const safeWrite = atomicWrite;
 // Only the local directory picker can set a copy destination. Imported
@@ -105,6 +109,7 @@ function readConfig() {
   return legacyStore.recover();
 }
 async function activateScene(id) {
+  if(id===sceneId())return {ok:true,config:noteWindows.merge(readConfig()),scene:sceneInfo(),storage:storageInfo(),notice:sceneNotice};
   let opened;
   if(id==='legacy') opened={scene:null,store:legacyStore,config:legacyStore.recover()};
   else {
@@ -115,14 +120,15 @@ async function activateScene(id) {
   // Do not change the active writer until the target is readable and the
   // selection is persisted successfully.
   nativeTransition=true;
-  try{await nativeAppView?.release();}finally{nativeTransition=false;}
-  sceneService.select(storage.directory,opened.scene);
+  try{await nativeAppView?.release();await noteWindows?.suspend();sceneService.select(storage.directory,opened.scene);}
+  catch(e){noteWindows?.resume();throw e;}finally{nativeTransition=false;}
   configStore=opened.store;activeScene=opened.scene;sceneNotice=opened.store.notice();
+  noteWindows?.reset(opened.config,id);
   setTray(opened.config.settings?.trayEnabled!==false);
   return {ok:true,config:opened.config,scene:sceneInfo(),storage:storageInfo(),notice:sceneNotice};
 }
 function saveConfig(value,id) {
-  try {assertScene(id);configStore.save(value);setTray(value.settings?.trayEnabled!==false);return {ok:true};}
+  try {assertScene(id);configStore.save(noteWindows?.merge(value)||value);setTray(value.settings?.trayEnabled!==false);return {ok:true};}
   catch(error){return {ok:false,error:error.message};}
 }
 function summon() {
@@ -141,6 +147,8 @@ function setTray(enabled) {
       {label:'唤回桌面',click:summon},
       {label:'居中归位',click:()=>{summon(); mainWindow?.webContents.send('tray:action','center');}},
       {label:'暂停媒体',click:()=>mainWindow?.webContents.send('tray:action','pause')},
+      {label:'新建快速笔记',click:()=>{summon();mainWindow?.webContents.send('tray:action','new-note');}},
+      {label:'管理快速笔记',click:()=>{summon();mainWindow?.webContents.send('tray:action','notes');}},
       {label:'切换桌面场景',click:()=>{summon();mainWindow?.webContents.send('tray:action','scenes');}},
       {label:'退出软件',click:()=>mainWindow?.webContents.send('tray:action','quit')}
     ]));
@@ -165,6 +173,13 @@ function createWindow() {
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   videoView = createVideoView(mainWindow);
   nativeAppView = createNativeAppView(mainWindow);
+  noteWindows ||= createNoteWindows({BrowserWindow,screen,ipcMain,dialog,shell,
+    getDesktop:()=>mainWindow,assertScene,
+    notify:message=>mainWindow?.webContents.send('app:notice',message),
+    send:state=>mainWindow?.webContents.send('notes:state',state),
+    persist:(id,rows,enabled)=>{assertScene(id);const c=configStore.recover();c.widgets.find(w=>w.type==='note').visible=enabled;configStore.save(applyNotes(c,rows));}
+  });
+  noteWindows.reset(initialConfig,sceneId());
   mainWindow.loadURL(desktopURL);
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.webContents.on('before-input-event', (event, input) => {
@@ -196,7 +211,7 @@ app.whenReady().then(() => {
   try{initialConfig=readConfig();}catch(e){activeScene=null;configStore=legacyStore;sceneNotice='场景配置无法读取，已打开兼容桌面：'+e.message;initialConfig=legacyStore.recover();}
   createWindow();
   setTray(initialConfig.settings.trayEnabled !== false);
-  const fitWindow = () => desktopWindow.fit();
+  const fitWindow = () => {desktopWindow.fit();noteWindows?.fitAll();};
   screen.on('display-metrics-changed', fitWindow);
   screen.on('display-removed', fitWindow);
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
@@ -218,7 +233,8 @@ handleDesktop('window:configure', (_event, options) => desktopWindow.configure(o
 handleDesktop('window:drag', (_event, command, edge) => desktopWindow.move(command, edge));
 handleDesktop('native-app:control', async (_event,command,data,id)=>{try{assertScene(id);if(nativeTransition&&['attach','list'].includes(command))throw Error('正在切换或退出桌面');return await nativeAppView.control(command,data);}catch(e){return {ok:false,error:e.message};}});
 handleDesktop('video:control', (_event, command, data) => videoView.control(command, data));
-handleDesktop('config:load', () => readConfig());
+handleDesktop('notes:control', async (_event,command,data,id)=>{try{return await noteWindows.desktop(command,data,id);}catch(e){return {ok:false,error:e.message};}});
+handleDesktop('config:load', () => noteWindows?.merge(readConfig())||readConfig());
 handleDesktop('config:notice', () => sceneNotice||configStore.notice());
 handleDesktop('config:save', (_event,value,id) => saveConfig(value,id));
 handleDesktop('scene:info',()=>sceneInfo());
@@ -229,7 +245,7 @@ handleDesktop('scene:create',async (_event,options,from,current)=>{
     let existingFolder;
     if(options?.attach){const p=await dialog.showOpenDialog(mainWindow,{title:'选择收纳目录中的现有子文件夹',defaultPath:storage.directory,properties:['openDirectory']});if(p.canceled||!p.filePaths[0])return {ok:false,canceled:true};existingFolder=p.filePaths[0];}
     assertScene(from);
-    sceneService.ensureDefault(storage.directory,mergeConfig(validateConfig(current)),name);
+    sceneService.ensureDefault(storage.directory,mergeConfig(validateConfig(noteWindows?.merge(current)||current)),name);
     const created=sceneService.create(storage.directory,name,options?.template,current.desktop?.window,existingFolder);
     return await activateScene(created.id);
   }catch(e){return {ok:false,error:e.message};}
@@ -296,9 +312,10 @@ handleDesktop('path:kind', (_event, target) => {
   } catch { return { exists: false, kind: 'missing' }; }
 });
 handleDesktop('config:export', async (_event, config) => {
+  const snapshot=mergeConfig(noteWindows?.merge(config)||config);
   const result = await dialog.showSaveDialog(mainWindow, { defaultPath: '摸鱼神器-桌面配置.json', filters: [{ name: '桌面配置', extensions: ['json'] }] });
   if (result.canceled || !result.filePath) return { ok: false, canceled: true };
-  try { safeWrite(result.filePath, mergeConfig(config)); return { ok: true, path: result.filePath }; } catch (error) { return { ok: false, error: error.message }; }
+  try { safeWrite(result.filePath,snapshot); return { ok: true, path: result.filePath }; } catch (error) { return { ok: false, error: error.message }; }
 });
 handleDesktop('config:import', async () => {
   const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'], filters: [{ name: '桌面配置', extensions: ['json'] }] });
@@ -306,15 +323,15 @@ handleDesktop('config:import', async () => {
   try { const value = validateConfig(JSON.parse(fs.readFileSync(result.filePaths[0], 'utf8')), true); return { ok: true, config: mergeConfig(value) }; } catch (error) { return { ok: false, error: '拒绝导入：' + error.message }; }
 });
 handleDesktop('config:snapshot', (_event, value) => {
-  try { assertScene();return {ok:true, id:configStore.snapshot(mergeConfig(validateConfig(value)))}; } catch(e) { return {ok:false,error:e.message}; }
+  try { assertScene();return {ok:true, id:configStore.snapshot(mergeConfig(validateConfig(noteWindows?.merge(value)||value)))}; } catch(e) { return {ok:false,error:e.message}; }
 });
 handleDesktop('config:list', () => {assertScene();return configStore.list();});
 handleDesktop('config:preview', (_event,id) => {
   try { assertScene();return {ok:true,config:configStore.preview(id)}; } catch(e) { return {ok:false,error:e.message}; }
 });
 handleDesktop('config:replace', async (_event,current,next) => {
-  try { assertScene();nativeTransition=true;try{await nativeAppView?.release();}finally{nativeTransition=false;}const config=configStore.replace(current,next); setTray(config.settings.trayEnabled!==false); return {ok:true,config}; } catch(e) { return {ok:false,error:e.message}; }
+  try { assertScene();nativeTransition=true;await nativeAppView?.release();await noteWindows.suspend();const config=configStore.replace(noteWindows.merge(current),next);noteWindows.reset(config,sceneId());setTray(config.settings.trayEnabled!==false);return {ok:true,config}; } catch(e) {noteWindows?.resume();return {ok:false,error:e.message};}finally{nativeTransition=false;}
 });
-handleDesktop('app:reload', async () => { try{nativeTransition=true;await nativeAppView?.release();if (mainWindow) mainWindow.reload();return {ok:true};}catch(e){return {ok:false,error:e.message};}finally{nativeTransition=false;} });
-handleDesktop('app:quit', async () => { try{nativeTransition=true;await nativeAppView?.dispose();if (mainWindow) { mainWindow.__allowClose = true; mainWindow.close(); } app.quit();return {ok:true};}catch(e){return {ok:false,error:e.message};}finally{nativeTransition=false;} });
+handleDesktop('app:reload', async () => { try{nativeTransition=true;await nativeAppView?.release();await noteWindows.suspend();noteWindows.reset(readConfig(),sceneId());if (mainWindow) mainWindow.reload();return {ok:true};}catch(e){noteWindows?.resume();return {ok:false,error:e.message};}finally{nativeTransition=false;} });
+handleDesktop('app:quit', async () => { try{nativeTransition=true;await noteWindows.suspend();await nativeAppView?.dispose();if (mainWindow) { mainWindow.__allowClose = true; mainWindow.close(); } app.quit();return {ok:true};}catch(e){noteWindows?.resume();return {ok:false,error:e.message};}finally{nativeTransition=false;} });
 handleDesktop('window:toggle-fullscreen', () => { if (mainWindow) mainWindow.setFullScreen(!mainWindow.isFullScreen()); return mainWindow ? mainWindow.isFullScreen() : false; });

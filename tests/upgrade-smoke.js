@@ -1,5 +1,6 @@
 // Run with npm run test:upgrade on a graphical Electron environment.
 const {app,BrowserWindow,dialog}=require('electron');
+const {noteText}=require('./note-test-helpers');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
@@ -20,6 +21,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const timeout=setTimeout(()=>{console.error('Upgrade smoke timed out');app.exit(1);},30000);
 app.on('web-contents-created',(_,wc)=>{
   wc.once('did-finish-load',async()=>{
+    if(!wc.getURL().endsWith('/src/index.html'))return;
     try{
       const win=BrowserWindow.fromWebContents(wc);win.setContentSize(720,600);
       const run=code=>wc.executeJavaScript(code);
@@ -33,9 +35,7 @@ app.on('web-contents-created',(_,wc)=>{
       win.setContentSize(320,420);await delay(300);
       assert.ok(await run('document.querySelector(".calendar [aria-current=date]")!==null'));
       assert.match(await run('document.querySelector(".compact-todo").textContent'),/今日安排/);
-      await run('document.querySelector(".note-area").click()');
-      assert.equal(await run('document.querySelector("#compactNote").value'),'必须保留的笔记');
-      await run(`document.querySelector('[data-modal-action="0"]').click()`);
+      assert.equal(await noteText(),'必须保留的笔记');
       win.setContentSize(720,600);await delay(300);
       await run(`document.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:',',bubbles:true}));document.querySelector('[data-tab=layout]').click();const w=document.querySelector('#desktopWidth');w.value=631;w.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-tab=widgets]').click();document.querySelector('[data-tab=layout]').click();`);
       assert.equal(await run('document.querySelector("#desktopWidth").value'),'631');
