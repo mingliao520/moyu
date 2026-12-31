@@ -360,3 +360,7 @@
   .scene-card-actions button {flex:1;min-width:0}
   .modal-foot {flex-wrap:wrap}
 }
+
+.appearance-group .group-heading { flex-wrap: wrap; gap: 8px; }
+.appearance-group .group-heading h3 { margin-right: auto; }
+#wallpaperResolution { margin: 0; }

@@ -120,6 +120,13 @@ async function check(win) {
     ),
     [true, 'contain', 'blur(5px)', 1]
   );
+  await click('#clearWallpaperEffects');
+  assert.deepEqual(await run(`[firstWallpaper===document.querySelector('#wallpaper video'),
+    getComputedStyle(document.querySelector('#wallpaper')).filter,
+    document.getElementById('app').classList.contains('has-wallpaper-overlay'),
+    firstWallpaper.videoWidth,firstWallpaper.videoHeight,getComputedStyle(firstWallpaper).objectFit]`),
+    [true,'none',false,32,18,'contain']);
+  assert.ok(await run("document.querySelector('#wallpaperResolution').textContent.includes('原始分辨率 32 × 18')"));
   await select(invalid);
   await until('unreadable video', () => run(get('#toast') + '.textContent.includes("无法读取视频")'));
   assert.equal(await run('firstWallpaper===document.querySelector("#wallpaper video")'), true);

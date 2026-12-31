@@ -23,23 +23,45 @@ function createWallpaper(layer, notify) {
   function adjust(bg) {
     const root = layer.parentElement;
     const limit = (value, max) => Math.min(max, Math.max(0, Number(value) || 0));
-    root.style.setProperty('--bg-blur', limit(bg.blur, 30) + 'px');
-    root.style.setProperty('--bg-overlay', limit(bg.overlay ?? 0.12, 0.8));
+    const blur=limit(bg.blur,30),overlay=limit(bg.overlay??0,0.8);
+    // blur(0px) still creates a filtered compositing surface. The sharp path
+    // uses the original decoded image/video without an extra filter or inset.
+    layer.style.setProperty('--wallpaper-filter',blur?'blur('+blur+'px)':'none');
+    layer.style.setProperty('--wallpaper-inset',blur?(-1.5*blur)+'px':'0px');
+    root.style.setProperty('--bg-overlay',overlay);
+    root.classList.toggle('has-wallpaper-overlay',overlay>0);
     layer.style.setProperty('--wallpaper-fit', bg.fit === 'contain' ? 'contain' : 'cover');
+    preview();
   }
   function preview() {
-    const canvas = document.getElementById('preview');
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    const { width, height } = canvas;
-    ctx.clearRect(0, 0, width, height);
-    canvas.style.background = layer.style.background;
-    if (!current) return;
-    const w = current.videoWidth || current.naturalWidth;
-    const h = current.videoHeight || current.naturalHeight;
-    if (!w || !h || (current instanceof HTMLVideoElement && current.readyState < 2)) return;
-    const scale = Math.max(width / w, height / h);
-    ctx.drawImage(current, (width - w * scale) / 2, (height - h * scale) / 2, w * scale, h * scale);
+    const canvas=document.getElementById('preview'),resolution=document.getElementById('wallpaperResolution');
+    if(!canvas&&!resolution)return;
+    const w=current?.videoWidth||current?.naturalWidth||0;
+    const h=current?.videoHeight||current?.naturalHeight||0;
+    const contain=layer.style.getPropertyValue('--wallpaper-fit')==='contain';
+    if(resolution){
+      const dpr=window.devicePixelRatio||1;
+      const viewportWidth=Math.round(layer.parentElement.clientWidth*dpr);
+      const viewportHeight=Math.round(layer.parentElement.clientHeight*dpr);
+      const scale=w&&h?(contain?Math.min(viewportWidth/w,viewportHeight/h):Math.max(viewportWidth/w,viewportHeight/h)):0;
+      resolution.textContent=w&&h?('原始分辨率 '+w+' × '+h+' · '+(scale>1.02?'当前显示需要放大，建议使用更高清的源文件':'原图尺寸满足当前桌面')):'';
+      resolution.hidden=!w||!h;
+    }
+    if(!canvas)return;
+    // The canvas is a settings-only thumbnail. Scale it for the physical
+    // display, never use it as the actual wallpaper.
+    const rect=canvas.getBoundingClientRect(),dpr=Math.max(1,window.devicePixelRatio||1);
+    const width=Math.max(1,Math.round((rect.width||68)*dpr)),height=Math.max(1,Math.round((rect.height||44)*dpr));
+    if(canvas.width!==width)canvas.width=width;
+    if(canvas.height!==height)canvas.height=height;
+    const ctx=canvas.getContext('2d');
+    ctx.clearRect(0,0,width,height);
+    ctx.imageSmoothingEnabled=true;
+    ctx.imageSmoothingQuality='high';
+    canvas.style.background=layer.style.background;
+    if(!current||!w||!h||(current instanceof HTMLVideoElement&&current.readyState<2))return;
+    const scale=contain?Math.min(width/w,height/h):Math.max(width/w,height/h);
+    ctx.drawImage(current,(width-w*scale)/2,(height-h*scale)/2,w*scale,h*scale);
   }
   function release(media) {
     if (!media) return;
@@ -67,6 +89,7 @@ function createWallpaper(layer, notify) {
       });
   }
   document.addEventListener('visibilitychange', syncPlayback);
+  window.addEventListener('resize',preview);
 
   // Load offscreen before replacing the last usable background. Each new
   // selection cancels any unfinished load, including a pending config restore.

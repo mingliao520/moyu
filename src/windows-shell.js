@@ -32,20 +32,89 @@ public static class MoyuShellInfo {
   [DllImport("shell32.dll", CharSet=CharSet.Unicode, EntryPoint="SHGetFileInfoW", ExactSpelling=true)]
   private static extern IntPtr SHGetFileInfo(string path, uint attr, out Info info, uint size, uint flags);
   [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
+
+  // Keep the shell's per-item icon index (including shortcut overlays), then
+  // fetch the same image from Explorer's jumbo / extra-large image lists.
+  [ComImport, Guid("46EB5926-582E-4017-9FDF-E8998DAA0950"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  private interface IImageList {
+    [PreserveSig] int Add(IntPtr image, IntPtr mask, out int index);
+    [PreserveSig] int ReplaceIcon(int index, IntPtr icon, out int result);
+    [PreserveSig] int SetOverlayImage(int image, int overlay);
+    [PreserveSig] int Replace(int index, IntPtr image, IntPtr mask);
+    [PreserveSig] int AddMasked(IntPtr image, uint mask, out int index);
+    [PreserveSig] int Draw(IntPtr drawParams);
+    [PreserveSig] int Remove(int index);
+    [PreserveSig] int GetIcon(int index, uint flags, out IntPtr icon);
+  }
+  [DllImport("shell32.dll", ExactSpelling=true)]
+  private static extern int SHGetImageList(int list, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IImageList images);
+
+  static Bitmap FromIcon(IntPtr handle) {
+    if(handle==IntPtr.Zero)return null;
+    using(Icon icon=Icon.FromHandle(handle))return icon.ToBitmap();
+  }
+  static Bitmap FromList(int list, int index, uint overlay) {
+    IImageList images=null;IntPtr handle=IntPtr.Zero;
+    try {
+      Guid iid=typeof(IImageList).GUID;
+      if(SHGetImageList(list,ref iid,out images)!=0||images==null)return null;
+      if(images.GetIcon(index,1u|(overlay<<8),out handle)!=0)return null;
+      return FromIcon(handle);
+    } catch { return null; }
+    finally {
+      if(handle!=IntPtr.Zero)DestroyIcon(handle);
+      if(images!=null)Marshal.ReleaseComObject(images);
+    }
+  }
+  // Some old programs supply only a tiny icon. A jumbo list can pad it with
+  // transparent pixels rather than provide any extra detail. Prefer the
+  // extra-large source in that case; never stretch a small bitmap in C#.
+  static int VisibleSpan(Bitmap image) {
+    int left=image.Width,top=image.Height,right=-1,bottom=-1;
+    for(int y=0;y<image.Height;y++)for(int x=0;x<image.Width;x++){
+      if(image.GetPixel(x,y).A<16)continue;
+      left=Math.Min(left,x);top=Math.Min(top,y);right=Math.Max(right,x);bottom=Math.Max(bottom,y);
+    }
+    return Math.Max(right-left+1,bottom-top+1);
+  }
+  static string ToPng(Bitmap bitmap) {
+    if(bitmap==null)return "";
+    using(bitmap)
+    using(MemoryStream stream=new MemoryStream()) {
+      bitmap.Save(stream,ImageFormat.Png);
+      return "data:image/png;base64,"+Convert.ToBase64String(stream.ToArray());
+    }
+  }
   public static string[] Describe(string path) {
     Info info;
-    IntPtr ok = SHGetFileInfo(path, 0, out info, (uint)Marshal.SizeOf(typeof(Info)), 0x100 | 0x200 | 0x20);
-    string name = ok == IntPtr.Zero ? "" : info.displayName;
-    string png = "";
-    if (info.hIcon != IntPtr.Zero) {
-      try {
-        using (Icon icon = Icon.FromHandle(info.hIcon))
-        using (Bitmap bitmap = icon.ToBitmap())
-        using (MemoryStream stream = new MemoryStream()) {
-          bitmap.Save(stream, ImageFormat.Png);
-          png = "data:image/png;base64," + Convert.ToBase64String(stream.ToArray());
+    const uint INDEX=0x4000, ICON=0x100, DISPLAYNAME=0x200, ADDOVERLAYS=0x20, OVERLAYINDEX=0x40;
+    IntPtr ok=SHGetFileInfo(path,0,out info,(uint)Marshal.SizeOf(typeof(Info)),INDEX|ICON|DISPLAYNAME|ADDOVERLAYS|OVERLAYINDEX);
+    bool hasIndex=ok!=IntPtr.Zero;
+    if(!hasIndex){
+      if(info.hIcon!=IntPtr.Zero)DestroyIcon(info.hIcon);
+      ok=SHGetFileInfo(path,0,out info,(uint)Marshal.SizeOf(typeof(Info)),ICON|DISPLAYNAME|ADDOVERLAYS);
+    }
+    string name=ok==IntPtr.Zero?"":info.displayName;
+    string png="";
+    try {
+      if(hasIndex) {
+        int index=info.iIcon&0x00ffffff;
+        uint overlay=((uint)info.iIcon>>24)&0xff;
+        Bitmap jumbo=FromList(4,index,overlay); // SHIL_JUMBO: normally 256x256
+        if(jumbo!=null) {
+          try {
+            if(VisibleSpan(jumbo)>=jumbo.Width/2) {
+              Bitmap selected=jumbo;jumbo=null;png=ToPng(selected);
+            }
+          } finally { if(jumbo!=null)jumbo.Dispose(); }
         }
-      } catch {} finally { DestroyIcon(info.hIcon); }
+        if(png.Length==0)png=ToPng(FromList(2,index,overlay)); // SHIL_EXTRALARGE
+      }
+      if(png.Length==0)png=ToPng(FromIcon(info.hIcon));
+    } catch {
+      try {png=ToPng(FromIcon(info.hIcon));}catch {}
+    } finally {
+      if(info.hIcon!=IntPtr.Zero)DestroyIcon(info.hIcon);
     }
     return new string[] { name ?? "", png };
   }
@@ -64,7 +133,7 @@ const encodedScript = Buffer.from(SCRIPT, 'utf16le').toString('base64');
 async function queryWindows(paths) {
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const { stdout } = await exec(powershell, ['-NoLogo','-NoProfile','-NonInteractive','-STA','-EncodedCommand',encodedScript], {
-    windowsHide:true, timeout:8000, maxBuffer:2*1024*1024, encoding:'utf8',
+    windowsHide:true, timeout:8000, maxBuffer:8*1024*1024, encoding:'utf8',
     env:{...process.env, MOYU_SHELL_PATHS:Buffer.from(JSON.stringify(paths),'utf8').toString('base64')}
   });
   const rows=JSON.parse(stdout.replace(/^\uFEFF/,'').trim());
@@ -90,7 +159,12 @@ function createShellMetadata({app, platform=process.platform, query=queryWindows
           const nativeIcon=!!icon;
           if(!icon)try {
             const image=await app.getFileIcon(target,{size:'large'});
-            if(!image.isEmpty())icon=image.toDataURL();
+            if(!image.isEmpty()){
+              const factors=image.getScaleFactors?.()||[1];
+              const available=factors.filter(n=>Number.isFinite(n)&&n>0);
+              const scaleFactor=available.length?Math.max(...available):1;
+              icon=image.toDataURL({scaleFactor});
+            }
           }catch{}
           resolve({name,icon,exists:true,nativeName,nativeIcon});
         }));
@@ -110,7 +184,7 @@ function createShellMetadata({app, platform=process.platform, query=queryWindows
       });
     })();
     cache.set(target,{at:Date.now(),promise});
-    if(cache.size>512)cache.delete(cache.keys().next().value);
+    if(cache.size>256)cache.delete(cache.keys().next().value);
     return promise;
   }
   return {describe};

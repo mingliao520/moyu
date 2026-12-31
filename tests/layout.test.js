@@ -356,7 +356,7 @@ test('compact columns make use of space directly beside widgets in desktop and w
         const first = slots.filter((s) => s.y === 0);
         assert.equal(first[0].x + first[0].w, width);
         const last = first.at(-1);
-        assert.ok(last.x >= edge + 4 && last.x - (edge + 4) < last.w + 2);
+        assert.ok(last.x >= edge + 2 && last.x - (edge + 2) < last.w + 2);
         for (let i = 1; i < first.length; i++) assert.equal(first[i - 1].x - first[i].x, first[i].w + 2);
         assertVisible([...boxes, ...slots], width, height);
       }
@@ -371,7 +371,7 @@ test('a row crossing stacked widgets respects the widest edge, independent of wi
   const slots = layout([a, b]);
   assert.deepEqual(slots, layout([b, a]));
   assert.ok(slots.some((s) => s.y > 0 && s.y < 122 && s.x >= 406 && s.x < 406 + s.w + 2));
-  assert.ok(slots.every((s) => ![a, b].some((widget) => intersects(s, widget, 4))));
+  assert.ok(slots.every((s) => ![a, b].some((widget) => intersects(s, widget, 2))));
 });
 
 test('compact icon pitches stay constant across window sizes without shrinking artwork', () => {
@@ -398,5 +398,40 @@ test('fixed pitch keeps two automatic icons close even when a widget leaves spar
   assert.equal(first.x - second.x, 70);
   assert.equal(first.x + first.w, 648);
   assert.equal(second.y, 0);
-  assert.ok(!intersects(second, boxes[0], 4));
+  assert.ok(!intersects(second, boxes[0], 2));
+});
+
+
+test('icons start exactly one normal icon gap below a widget, even between global rows',()=>{
+  for(const size of [50,74,110])for(const labels of [true,false]){
+    const settings={iconSize:size,showLabels:labels,layout:'grid'};
+    const {w,h}=iconDimensions(settings);
+    const widget={type:'note',x:0,y:0,w:w*4+12,h:h+Math.floor(h/2)};
+    const width=w*10+31,height=widget.h+h*4+31;
+    const {slots}=itemLayout([],settings,width,height,[widget]);
+    const underneath=slots.filter(s=>s.x+s.w<=widget.w&&s.y>=widget.h);
+    assert.ok(underneath.length>3);
+    const firstY=Math.min(...underneath.map(s=>s.y));
+    assert.equal(firstY,widget.h+2);
+    assert.ok(underneath.some(s=>s.y===firstY+h+2));
+    assert.ok(slots.some(s=>s.y===0&&s.x>=widget.w+2));
+    assert.ok(slots.every((s,i)=>!intersects(widget,s,2)&&!slots.slice(i+1).some(b=>intersects(b,s,2))));
+    const item={id:'drop',x:0,y:widget.h};
+    assert.equal(itemLayout([item],settings,width,height,[widget]).pages[0][0].y,widget.h+2);
+  }
+});
+
+test('staggered rows pack around narrow stacked widgets and preserve navigation and page order',()=>{
+  const widgets=[{type:'note',x:0,y:0,w:310,h:143},{type:'clock',x:0,y:151,w:144,h:111},{type:'calendar',x:420,y:90,w:232,h:181}];
+  const settings={iconSize:74,showLabels:true,layout:'grid'};
+  const width=1000,height=620;
+  const {slots}=itemLayout([],settings,width,height,widgets);
+  assert.deepEqual(slots,itemLayout([],settings,width,height,widgets.slice().reverse()).slots);
+  assert.ok(slots.some(s=>s.y===145&&s.x>=146&&s.x+s.w<=310));
+  assert.ok(slots.some(s=>s.y===264&&s.x+s.w<=144));
+  const items=Array.from({length:slots.length+12},(_,i)=>({id:i}));
+  const {pages,navigation}=desktopItemsLayout(items,settings,width,height,widgets,true);
+  assert.ok(navigation&&pages.length>1);
+  assert.deepEqual(pages.flat().map(s=>s.item.id),items.map(i=>i.id));
+  for(const page of pages)assertVisible([...widgets,...page,navigation],width,height);
 });
