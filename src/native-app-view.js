@@ -11,7 +11,7 @@ function nativeBounds(rect,clientWidth,clientHeight) {
     rect.x<0||rect.y<0||rect.width<1||rect.height<1||rect.x+rect.width>clientWidth||rect.y+rect.height>clientHeight)return hidden;
   return {visible:true,x:rect.x,y:rect.y,width:rect.width,height:rect.height,clientWidth,clientHeight};
 }
-function createNativeAppView(win,{platform=process.platform,spawnHelper=spawn,readScript=()=>fs.readFileSync(path.join(__dirname,'native-app-host.ps1'),'utf8')}={}) {
+function createNativeAppView(win,{platform=process.platform,spawnHelper=spawn,readScript=()=>fs.readFileSync(path.join(__dirname,'native-app-host.ps1'),'utf8'),allowWindow=()=>true}={}) {
   let proc,ready,resolveReady,rejectReady,serial=0,attached=false,releasing=false,attaching=false,windowInfo=null,selected=new Map(),rect=null,inFlight=false,boundsVersion=0;
   const pending=new Map();
   const tell=(error)=>{if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send('native-app:state',{attached,window:windowInfo,error});};
@@ -96,7 +96,7 @@ function createNativeAppView(win,{platform=process.platform,spawnHelper=spawn,re
     try{
       if(command==='status')return {ok:true,attached,window:windowInfo,supported:platform==='win32'};
       if(command==='list'){
-        const list=await request('list');selected=new Map(list.filter(validSelection).map(x=>[x.handle,x]));
+        const list=await request('list');selected=new Map(list.filter(w=>validSelection(w)&&allowWindow(w)).map(x=>[x.handle,x]));
         return {ok:true,windows:[...selected.values()]};
       }
       if(command==='attach'){
