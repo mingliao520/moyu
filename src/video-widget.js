@@ -3,6 +3,7 @@
 function createVideoWidget({ notify, debounceSave, fit }) {
   const api = window.moyu;
   let expanded = false;
+  let manualPause = false;
   let panel,
     widget,
     stage,
@@ -18,7 +19,7 @@ function createVideoWidget({ notify, debounceSave, fit }) {
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(sync);
   };
-  const overlays = ['modalLayer', 'contextMenu', 'profileSearch', 'explorer', 'toast'].map((id) =>
+  const overlays = ['modalLayer', 'contextMenu', 'profileSearch', 'explorer', 'toast', 'batchProgress'].map((id) =>
     document.getElementById(id)
   );
   const layers = new MutationObserver(schedule);
@@ -33,11 +34,12 @@ function createVideoWidget({ notify, debounceSave, fit }) {
 
   function sync() {
     frame = null;
-    if (!state || !panel || !stage) return;
+    if (!state) return;
+    if (!panel || !stage) {control('bounds',{rect:null,suspended:true});return;}
     const r = stage.getBoundingClientRect();
     const suspended = !!widget.collapsed;
     const blocked =
-      suspended ||
+      suspended || panel.classList.contains('hidden') ||
       overlays.some((el) => {
         if (el.classList.contains('hidden') || (el.id === 'toast' && !el.classList.contains('show'))) return false;
         const b = el.getBoundingClientRect();
@@ -74,12 +76,14 @@ function createVideoWidget({ notify, debounceSave, fit }) {
 
   function reset() {
     if (state) control('close');
+    manualPause=false;
     state = lastRect = null;
     aspect = 0;
     draft = '';
   }
 
   function open(link) {
+    manualPause=false;
     state = { status: 'loading', name: link.name };
     aspect = 0;
     lastRect = null;
@@ -126,22 +130,24 @@ function createVideoWidget({ notify, debounceSave, fit }) {
   }
 
   api.onVideoState((next) => {
-    if (!panel || !state) return;
+    if (!state) return;
     if (next.settings) {
       document.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, key: ',' }));
       return;
     }
     if (next.notice) notify(next.notice);
     state = next;
+    if(manualPause&&state.status==='ready'&&!state.paused)control('pause');
     update();
   });
 
-  function mount(el, config) {
+  function mount(el, config, preserve = false) {
     geometry.disconnect();
     resize.disconnect();
     panel = el;
     widget = config;
     if (!panel) {
+      if(preserve){control('bounds',{rect:null,suspended:true}); lastRect=null;return;}
       expanded = false;
       reset();
       return;
@@ -239,6 +245,7 @@ function createVideoWidget({ notify, debounceSave, fit }) {
             update();
             debounceSave();
           } else {
+            if(cmd==='play')manualPause=false;
             control(cmd === 'retry' ? 'refresh' : cmd).then((ok) => {
               if (!ok) notify('操作失败，请重新打开网页');
             });
@@ -250,5 +257,5 @@ function createVideoWidget({ notify, debounceSave, fit }) {
     resize.observe(stage);
     update();
   }
-  return { mount, reset, maximized: () => expanded, toggleMaximize };
+  return { mount, reset, pause:()=>{manualPause=true;control('pause');}, maximized: () => expanded, toggleMaximize };
 }

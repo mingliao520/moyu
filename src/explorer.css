@@ -96,3 +96,5 @@
   .explorer-actions :is(#folderAdd, #folderEdit, #folderReturn) .glyph { display: none; }
   .explorer-actions button { padding-inline: 4px; font-size: 12px; }
 }
+.explorer-actions {flex-wrap:wrap;height:auto;min-height:49px;padding-block:5px}
+.explorer-actions button {white-space:nowrap}

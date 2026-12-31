@@ -183,6 +183,28 @@ const desktopLayout = (() => {
     return placed;
   }
 
+  // Compact widgets reserve the lower area for shortcut grid/pagination.
+  // All coordinates are transient and never written into the configuration.
+  function compactWidgetLayout(entries,width,height,mode='desktop',showVideo=false) {
+    const shown=new Set(entries.filter(w=>w.visible!==false).map(w=>w.type));
+    const boxes=[], put=(type,x,y,w,h)=>{if(shown.has(type))boxes.push({type,x,y,w,h});};
+    const gap=6, tools=['profile','search','add','settings'].filter(x=>shown.has(x));
+    const buttonSize=44;
+    const searchWidth=shown.has('search')?Math.max(44,width-(tools.length-1)*(buttonSize+gap)):0;
+    let left=0;
+    for(const type of tools){const w=type==='search'?searchWidth:buttonSize;put(type,left,0,w,44);left+=w+gap;}
+    let y=tools.length?50:0;
+    const half=Math.floor((width-gap)/2);
+    put('todo',0,y,shown.has('calendar')?half:width,100);
+    put('calendar',shown.has('todo')?half+gap:0,y,shown.has('todo')?width-half-gap:width,100);
+    if(shown.has('todo')||shown.has('calendar'))y+=106;
+    put('note',0,y,width,55);
+    if(showVideo&&shown.has('video')) {
+      const v=entries.find(w=>w.type==='video');
+      const b=widgetLayout([v],width,height,mode)[0];if(b)boxes.push(b);
+    }
+    return boxes;
+  }
   function widgetLayout(entries, width, height, mode = 'desktop') {
     const visible = entries.filter((w) => w.visible !== false && Object.hasOwn(minimum, w.type));
     const defaults = defaultBoxes(visible, width, height, mode);
@@ -469,6 +491,7 @@ const desktopLayout = (() => {
     clamp,
     intersects,
     widgetLayout,
+    compactWidgetLayout,
     itemLayout,
     desktopItemsLayout,
     moveWidget,

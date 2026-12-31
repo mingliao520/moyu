@@ -129,7 +129,9 @@ ipcRenderer.on('player:options', (_event, options) => {
   scan();
 });
 ipcRenderer.on('player:command', (_event, cmd) => {
-  if (!current || suspended) return;
+  if (!current) return;
+  if(cmd==='pause'){current.pause();return;}
+  if(suspended)return;
   if (cmd === 'mute') current.muted = !current.muted;
   if (cmd === 'play') {
     if (current.paused) current.play().catch(() => {});

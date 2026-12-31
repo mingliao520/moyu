@@ -11,6 +11,8 @@
   let storage;
   let searchQuery = '';
   let selectedId = null;
+  let sizeDraft = null, settingsOpen = false, scene = "normal", mediaPaused = false;
+  let undoMove = null, retainVideo=false;
   let cancelWindowGesture;
   let toastTimer;
   let saveTimer;
@@ -172,28 +174,50 @@
   function setRect(el, { x, y, w, h }) {
     Object.assign(el.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
   }
+  const compact = () => desktop.clientWidth < 550 && desktop.clientHeight < 570;
+  function visibleWidgets() {
+    const office=['profile','search','add','settings','todo','calendar','note','favorites','newFolder','todoLauncher','noteLauncher'];
+    const demo=office.filter(x=>!['note','noteLauncher','search'].includes(x));
+    const rest=['profile','settings','favorites','video','clock','add'];
+    const allowed=scene==='office'?office:scene==='demo'?demo:scene==='rest'?rest:null;
+    const forced=scene==='office'?['todo','calendar','favorites']:scene==='rest'?['video','favorites']:[];
+    return config.widgets.filter(w=>(w.visible!==false || forced.includes(w.type)) && (!allowed||allowed.includes(w.type)) &&
+      (!compact()||['profile','settings','add','search','todo','calendar','note','video'].includes(w.type)));
+  }
+  let wasCompact = false, responsiveSignature='';
+  const shortWidget=(type,min)=>compact()||(boxes.find(b=>b.type===type)?.h??999)<min;
   function layoutDesktop() {
     if (!config) return;
     const width = desktop.clientWidth,
       height = desktop.clientHeight;
     if (!width || !height) return;
     widgets.classList.toggle('locked', config.desktop.locked);
-    boxes = widgetLayout(config.widgets, width, height, config.desktop.mode);
+    const entries=visibleWidgets().map(w=>({...w,visible:true}));
+    boxes = compact()?desktopLayout.compactWidgetLayout(entries,width,height,config.desktop.mode,scene!=="demo"):widgetLayout(entries,width,height,config.desktop.mode);
+    desktop.classList.toggle('compact-desktop',compact());
     widgets.querySelectorAll('.widget').forEach((el) => {
       const box = boxes.find((b) => b.type === el.dataset.type);
+      el.classList.toggle('hidden',!box);
       if (box) setRect(el, box);
     });
+    const signature=[shortWidget('calendar',150),shortWidget('todo',115),shortWidget('note',82)].join(',');
+    if(signature!==responsiveSignature){
+      responsiveSignature=signature;renderCalendar();renderTodoList();
+    }
+    const note=widgets.querySelector('.note .note-area');
+    if(note){note.readOnly=shortWidget('note',82);note.onclick=()=>{if(note.readOnly)openNoteEditor();};}
+    widgets.querySelector('.calendar')?.classList.toggle('week-view',shortWidget('calendar',150));
+    widgets.querySelector('.todo')?.classList.toggle('summary-view',shortWidget('todo',115));
     if ($('modeName')) $('modeName').textContent = config.desktop.mode === 'workbench' ? '工作台' : '我的桌面';
     renderDesktop();
   }
 
-  function matchesSearch(item, query) {
-    return `${item.name} ${item.note || ''} ${item.target || ''}`.toLowerCase().includes(query);
-  }
+  function ranked(q) { return desktopSearch.rank(config.items, config.folders, config.pinnedIds, config.recent, q); }
   function renderDesktop() {
     if (!config) return;
     const q = searchQuery.trim().toLowerCase();
-    const items = config.items.filter((item) => (q ? matchesSearch(item, q) : !item.parentId));
+    const items = q ? ranked(q) : config.items.filter(item => !item.parentId);
+    if(!q&&scene==='office'){const pinned=new Set(config.pinnedIds);items.sort((a,b)=>Number(pinned.has(b.id))-Number(pinned.has(a.id)));}
     const width = desktop.clientWidth,
       height = desktop.clientHeight;
     const restoreVisible = !$('restoreExplorer').classList.contains('hidden');
@@ -202,7 +226,7 @@
     if (!layout) {
       // Dispersed custom placements can consume every cell on smaller screens.
       boxes = widgetLayout(
-        config.widgets.map((w) => (w.type === 'video' ? w : { type: w.type, visible: w.visible })),
+        visibleWidgets().map((w) => (w.type === 'video' ? w : { type: w.type, visible: w.visible })),
         width,
         height,
         config.desktop.mode
@@ -377,10 +401,10 @@
       });
     }
     openModal(
-      '重命名',
+      '重命名快捷方式',
       `<div class="form-row"><label for="renameName">显示名称</label>
         <input id="renameName" autocomplete="off" spellcheck="false" aria-describedby="renameHint">
-        <span id="renameHint" class="form-help">${folder ? '同步更新这个收纳文件夹的名称。' : '仅修改显示名称，保留原文件名和打开路径。'}</span></div>`,
+        <span id="renameHint" class="form-help">${folder ? '同步更新这个收纳文件夹的名称。' : '仅修改显示名称，原文件名：' + escapeHtml(itemName(item.target))}</span></div>`,
       [{ label: '取消' }, { label: '确定', className: 'primary-button', run: submit }],
       { small: true, icon: folder ? 'folder' : 'file' }
     );
@@ -402,7 +426,7 @@
       window.moyu.canCollect(item.target, storage.directory);
     showMenu(x, y, [
       { label: '打开', run: () => openItem(item) },
-      { label: '重命名', shortcut: 'F2', run: () => renameItem(item) },
+      { label: '重命名快捷方式', shortcut: 'F2', run: () => renameItem(item) },
       ...(canCollect ? [{ label: '复制到收纳目录', run: () => collectExisting(item) }] : []),
       {
         label: config.pinnedIds.includes(item.id) ? '从常用项目移除' : '固定到常用项目',
@@ -413,7 +437,7 @@
         : { label: '编辑项目', run: () => openEditItem(item) },
       { label: '移动到文件夹', run: () => moveItem(item) },
       {
-        label: '创建副本',
+        label: '复制快捷方式',
         run: () => {
           const copy = clone(item);
           copy.id = uid();
@@ -422,19 +446,24 @@
           copy.y = (item.y || 20) + 24;
           config.items.push(copy);
           itemsChanged();
-          notify('已创建副本');
+          notify('已复制快捷方式，两个图标指向同一目标');
         },
       },
       {
-        label: '打开文件位置',
+        label: item.collected?'查看副本':'打开文件位置',
         run: async () => {
           if (['url', 'internal', 'folder'].includes(item.type)) return notify('该项目没有本地文件位置');
           const result = await window.moyu.revealItem(item.target);
           if (!result.ok) notify(result.error);
         },
       },
+      {label:'定位到所属文件夹',run:()=>explorer.open(item.parentId||null)},
+      ...(!['url','internal','folder'].includes(item.type) ? [
+        {label:'重新指定位置',run:()=>relinkItem(item)},
+        ...(item.sourcePath ? [{label:'查看原件',run:()=>window.moyu.revealItem(item.sourcePath).then(r=>{if(!r.ok)notify(r.error);})}] : [{label:'原位置未知',run:()=>notify('旧项目没有记录来源路径')}]),
+      ] : []),
       'divider',
-      { label: '删除项目', danger: true, run: () => removeItem(item) },
+      { label: '移除快捷方式' , danger: true, run: () => removeItem(item) },
     ]);
   }
   function showDesktopMenu(x, y) {
@@ -445,7 +474,13 @@
         ? { label: '打开收纳目录', run: openStorage }
         : { label: '设置收纳目录', run: () => openSettings('data') },
       { label: '添加组件', run: () => widgetGallery(x, y) },
-      { label: '搜索项目', run: focusSearch },
+      ...(scene==='demo'?[]:[{ label: '搜索项目', run: focusSearch }]),
+      ...(compact()&&scene!=='demo'?[{label:'快速笔记',run:openNoteEditor},{label:'今日待办',run:openTodoEditor}]:[]),
+      {label:'场景：'+({normal:'原布局',office:'办公',demo:'演示',rest:'休息'})[scene],run:sceneMenu},
+      ...(scene==='rest'||scene==='demo'?[{label:'返回办公场景',run:()=>setScene('office')}]:[]),
+      {label:'暂停媒体',run:pauseMedia},
+      ...(mediaPaused?[{label:'继续动态壁纸',run:()=>{mediaPaused=false;wallpaper.resume(config.background);}}]:[]),
+      ...(undoMove?[{label:'撤销上次整理',shortcut:'Ctrl Z',run:undoOrganize}]:[]),
       { label: '打开设置', run: openSettings },
       ...(config.desktop.window.position ? [{ label: '桌面归位', run: resetWindow }] : []),
       { label: config.desktop.mode === 'desktop' ? '切换工作台模式' : '切换桌面模式', run: toggleMode },
@@ -475,15 +510,16 @@
       }
       config.pinnedIds = config.pinnedIds.filter((id) => id !== item.id);
       itemsChanged();
-      notify('项目已删除');
+      notify('已移除快捷方式，磁盘文件保留');
     };
     if (
-      !config.settings.confirmDelete ||
-      confirm(`确定删除“${item.name}”吗？\n仅移除桌面快捷方式，原文件和收纳目录中的文件都会保留。`)
+      (!config.settings.confirmDelete && !(item.type==='folder' && config.items.some(e=>e.parentId===item.target) && !config.items.some(e=>e.id!==item.id&&e.type==='folder'&&e.target===item.target))) ||
+      confirm(`确定移除“${item.name}”吗？${item.type === "folder" && !config.items.some(e=>e.id!==item.id && e.type==="folder" && e.target===item.target) ? " 有 "+config.items.filter(e=>e.parentId===item.target).length+" 个项目将返回桌面。" : ""}\n仅移除桌面快捷方式，原文件和收纳目录中的文件都会保留。`)
     )
       actuallyRemove();
   }
   function moveItem(item) {
+    if (config.desktop.locked) return notify("请先解锁图标布局");
     if (item.type === 'folder') return notify('收纳文件夹不能嵌套');
     const folders = allFolders();
     if (!folders.length) return notify('请先新建文件夹');
@@ -496,7 +532,7 @@
           label: '移动',
           className: 'primary-button',
           run: () => {
-            item.parentId = $('moveFolder').value;
+            organize([item.id],$('moveFolder').value);
             closeModal();
             itemsChanged();
             notify('项目已移动');
@@ -504,6 +540,96 @@
         },
       ]
     );
+  }
+
+  function rememberMove(ids) {
+    const set=new Set(ids);
+    undoMove=config.items.filter(i=>set.has(i.id)).map(i=>({id:i.id,parentId:i.parentId,x:i.x,y:i.y,placedAt:i.placedAt,pinned:config.pinnedIds.includes(i.id)}));
+  }
+  function organize(ids,parentId) {
+    if(config.desktop.locked|| (parentId && !getFolder(parentId))||!Array.isArray(ids))return;
+    const valid=ids.filter(id=>itemById(id)&&itemById(id).type!=='folder');
+    if(!valid.length)return;
+    rememberMove(valid);
+    for(const id of valid)itemById(id).parentId=parentId;
+    itemsChanged();
+  }
+  function undoOrganize() {
+    if(!undoMove)return notify('没有可撤销的整理');
+    for(const old of undoMove){
+      const i=itemById(old.id); if(!i)continue;
+      for(const k of ['parentId','x','y','placedAt']) {if(old[k]===undefined)delete i[k];else i[k]=k==='parentId'&&old[k]&&!getFolder(old[k])?null:old[k];}
+      if(old.pinned&&!config.pinnedIds.includes(i.id))config.pinnedIds.push(i.id);
+      if(!old.pinned)config.pinnedIds=config.pinnedIds.filter(id=>id!==i.id);
+    }
+    undoMove=null;itemsChanged();notify('已撤销整理，磁盘文件不变');
+  }
+  function moveMany(ids) {
+    if(config.desktop.locked)return notify('请先解锁图标布局');
+    openModal('移动 '+ids.length+' 个项目',`<select id="bulkFolder"><option value="">我的桌面</option>${allFolders().map(f=>`<option value="${escAttr(f.id)}">${escapeHtml(f.name)}</option>`).join('')}</select>`,[
+      {label:'取消'},{label:'移动',className:'primary-button',run:()=>{organize(ids,$('bulkFolder').value||null);closeModal();notify('已整理项目，可撤销');}}
+    ]);
+  }
+  function showCollected(item) {
+    openModal('当前打开的是收纳副本',`<p>副本：${escapeHtml(item.target)}</p><p>原件：${escapeHtml(item.sourcePath||'原位置未知')}</p>`,[
+      {label:'关闭'},{label:'查看副本',run:()=>window.moyu.revealItem(item.target)},{label:'查看原件',run:()=>window.moyu.revealItem(item.sourcePath)}
+    ],{small:true});
+  }
+  async function relinkItem(item) {
+    const target=item.type==='directory'?await window.moyu.chooseFolder():(await window.moyu.chooseFiles({multiple:false}))[0];
+    if(!target)return;
+    const kind=await window.moyu.pathKind(target);
+    if(!kind.exists || (item.type==='directory')!==(kind.kind==='folder'))return notify('请选择同类型的有效路径');
+    if(!confirm('将快捷方式重新指向 '+target+'？'))return;
+    item.target=target;item.missing=false;itemsChanged();notify('已更新路径');
+  }
+  async function repairPaths() {
+    const missing=config.items.filter(i=>i.missing&&['file','exe','image','directory'].includes(i.type));
+    if(!missing.length)return notify('没有失效项，请先重新检测');
+    // Old root may no longer exist, so type its original path after choosing the new root.
+    const newRoot=await window.moyu.chooseFolder();
+    if(!newRoot)return;
+    openModal('批量修复路径',`<p>新目录：${escapeHtml(newRoot)}</p><label>原目录（可以是已离线的路径）<input id="repairOld" placeholder="例如 D:/资料"></label><div id="repairList"></div>`,[
+      {label:'取消'},{label:'扫描候选',run:async()=>{
+        const root=$('repairOld').value.trim();
+        if(!root)return notify('请输入原目录');
+        const result=await window.moyu.repairCandidates(root,newRoot,missing);
+        if(!result.ok)return notify(result.error);
+        const list=$('repairList');list.innerHTML=result.rows.map((r,i)=>`<label class="repair-row">${escapeHtml(itemById(r.id)?.name)}<select data-repair="${i}"><option value="">不修改</option>${r.candidates.map((c,j)=>`<option value="${j}" ${r.candidates.length===1?'selected':''}>${escapeHtml(c)}</option>`).join('')}</select></label>`).join('')||'没有找到候选';
+        list.dataset.rows=JSON.stringify(result.rows);
+      }},{label:'确认修复',className:'primary-button',run:async()=>{
+        const list=$('repairList');if(!list.dataset.rows)return notify('请先扫描候选');
+        const rows=JSON.parse(list.dataset.rows);let n=0;
+        for(const select of list.querySelectorAll('[data-repair]')){if(select.value==='')continue;const row=rows[+select.dataset.repair],i=itemById(row.id);if(i){const candidate=row.candidates[+select.value];if(await window.moyu.pathExists(candidate)){i.target=candidate;i.missing=false;n++;}}}
+        closeModal();itemsChanged();notify('已修复 '+n+' 项');
+      }}
+    ]);
+  }
+  function pauseMedia() {mediaPaused=true;wallpaper.pause();player.pause();notify('媒体已暂停');}
+  function sceneMenu() {
+    openModal('切换场景', '<p>场景只改变临时显示，不修改资料或原始布局。</p>', [
+      ...[['normal','原布局'],['office','办公'],['demo','演示'],['rest','休息']].map(([id,label])=>({label,run:()=>setScene(id)})),{label:'取消'}
+    ]);
+  }
+  function setScene(next) {
+    if(next!=='normal')retainVideo=true;
+    if(scene==='rest'&&next!=='rest')player.pause();
+    closeModal();scene=next;clearSearch();explorer.close();
+    if(next==='demo')pauseMedia();
+    renderWidgets();notify('已切换场景：'+({normal:'原布局',office:'办公',demo:'演示',rest:'休息'})[next]);
+  }
+  function openNoteEditor() {
+    openModal('快速笔记','<textarea id="compactNote" rows="8" aria-label="快速笔记"></textarea>',[{label:'取消'},{label:'保存',className:'primary-button',run:()=>{config.note=$('compactNote').value;closeModal();renderWidgets();debounceSave();}}]);
+    $('compactNote').value=config.note;
+  }
+  function openTodoEditor() {
+    openModal('今日待办',`<form id="compactTodoForm"><input id="compactTodoInput" placeholder="添加待办"><button>添加</button></form><div id="compactTodos">${config.todos.map((t,i)=>`<label><input type="checkbox" data-todo="${i}" ${t.done?'checked':''}>${escapeHtml(t.text)}</label>`).join('')}</div>`,[{label:'完成'}]);
+    $('compactTodoForm').onsubmit=e=>{e.preventDefault();const text=$('compactTodoInput').value.trim();if(text){config.todos.unshift({id:uid('todo'),text,done:false});debounceSave();renderTodoList();openTodoEditor();}};
+    $('compactTodos').onchange=e=>{if(e.target.dataset.todo!==undefined){config.todos[+e.target.dataset.todo].done=e.target.checked;debounceSave();renderTodoList();}};
+  }
+  function openCalendar(offset=0) {
+    const now=new Date(), d=new Date(now.getFullYear(),now.getMonth()+offset,1); const days=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();
+    openModal(d.getFullYear()+'年 '+(d.getMonth()+1)+'月',`<div class="full-calendar">${Array.from('日一二三四五六',x=>'<span>'+x+'</span>').join('')}${'<span></span>'.repeat(d.getDay())}${Array.from({length:days},(_,i)=>'<span'+(offset===0&&i+1===now.getDate()?' class="today-date"':'')+'>'+(i+1)+'</span>').join('')}</div>`,[{label:'上月',run:()=>openCalendar(offset-1)},{label:'本月',run:()=>openCalendar()},{label:'下月',run:()=>openCalendar(offset+1)},{label:'关闭'}]);
   }
 
   async function openStorage() {
@@ -517,68 +643,61 @@
   // Serialize disk copies, including when several files have the same name.
   // Do not allow a reload, a second submit or a config swap mid-import.
   async function prepareFiles(paths) {
-    const ready = [],
-      failures = [];
-    busy = true;
-    appRoot.inert = modalLayer.inert = true;
-    let index = 0;
-    const progress = () =>
-      notify('正在添加 ' + (index + 1) + ' / ' + paths.length + '　' + itemName(paths[index]), 0);
-    let showProgress = false;
-    const timer = setTimeout(() => {
-      showProgress = true;
-      progress();
-    }, 350);
+    const ready=[], failures=[]; let canceled=false, done=0;
+    busy=true;appRoot.inert=modalLayer.inert=true;
+    const panel=$('batchProgress');
+    panel.classList.remove('hidden');panel.innerHTML=`<div class="batch-head"><strong>正在收纳</strong><button id="batchCollapse">收起</button><button id="batchCancel">取消剩余</button></div><progress max="${paths.length}" value="0"></progress><p id="batchStatus"></p>`;
+    $('batchCancel').onclick=()=>{canceled=true;$('batchCancel').disabled=true;};
+    $('batchCollapse').onclick=()=>{panel.classList.toggle('minimized');$('batchCollapse').textContent=panel.classList.contains('minimized')?'展开':'收起';};
     try {
-      for (const source of paths) {
+      for(const source of paths){
+        if(canceled)break;
+        $('batchStatus').textContent=(done+1)+' / '+paths.length+'　'+itemName(source);
         try {
-          const file = await window.moyu.preparePath(source);
-          if (file.error) failures.push(itemName(source) + '：' + file.error);
-          else ready.push(file);
-        } catch (error) {
-          failures.push(itemName(source) + '：' + error.message);
-        }
-        index++;
-        if (showProgress && index < paths.length) progress();
+          const file=await window.moyu.preparePath(source);
+          if(file.error)failures.push({source,error:file.error});else ready.push({...file,sourcePath:source});
+        }catch(error){failures.push({source,error:error.message});}
+        panel.querySelector('progress').value=++done;
       }
     } finally {
-      clearTimeout(timer);
-      busy = false;
-      appRoot.inert = !modalLayer.classList.contains('hidden');
-      modalLayer.inert = false;
+      busy=false;appRoot.inert=!modalLayer.classList.contains('hidden');modalLayer.inert=false;
+      panel.classList.add('hidden');panel.classList.remove('minimized');
     }
-    if (failures.length)
-      notify(
-        (paths.length > 1 ? '已添加 ' + ready.length + ' 个，失败 ' + failures.length + ' 个。' : '') +
-          failures[0],
-        6000
-      );
-    return { ready, failed: failures.length > 0 };
+    if(canceled)notify('已取消剩余 '+(paths.length-done)+' 项，已完成的保留');
+    return {ready,failed:failures.length>0,failures,canceled};
+  }
+  function showFailures(failures,retry){
+    if(!failures.length)return;
+    openModal('收纳失败 '+failures.length+' 项',failures.map(f=>`<p>${escapeHtml(f.source)}：${escapeHtml(f.error)}</p>`).join(''),[{label:'关闭'},{label:'仅重试失败项',run:()=>{closeModal();retry(failures.map(f=>f.source));}}]);
   }
   async function collectExisting(item) {
     if (busy) return;
     const {
-      ready: [file],
+      ready: [file],failures,
     } = await prepareFiles([item.target]);
-    if (!file) return;
+    if (!file) return showFailures(failures,()=>collectExisting(item));
     if (!file.copied) return notify('此项目无需重复收纳');
+    item.sourcePath ||= item.target;
+    item.collected = true;
     item.target = file.target;
     item.missing = false;
     itemsChanged();
-    if (await saveNow()) notify('已改用收纳目录中的副本，原文件已保留');
+    if (await saveNow()) showCollected(item);
   }
   async function addPaths(paths, parentId = null, position = {}, details = {}) {
     if (!paths.length || busy) return;
     if (parentId && !getFolder(parentId)) return notify('目标收纳文件夹已移除');
-    const { ready, failed } = await prepareFiles(paths);
-    if (!ready.length) return;
-    for (const { target, kind } of ready) {
+    const { ready, failed, failures } = await prepareFiles(paths);
+    if (!ready.length) return showFailures(failures,p=>addPaths(p,parentId,position,details));
+    for (const { target, kind, sourcePath, copied } of ready) {
       config.items.push({
         id: uid(),
         name: details.name || itemName(target),
         note: details.note || '',
         type: kind === 'folder' ? 'directory' : fileType(target),
         target,
+        sourcePath,
+        collected: copied,
         parentId,
         ...position,
       });
@@ -587,8 +706,8 @@
     if (searchQuery) clearSearch();
     itemsChanged();
     const copies = ready.filter((file) => file.copied).length;
-    if ((await saveNow()) && !failed)
-      notify('已添加 ' + ready.length + ' 个项目' + (copies ? '，已收纳 ' + copies + ' 个文件' : ''));
+    if ((await saveNow()) && !failed) notify('已添加 ' + ready.length + ' 个项目' + (copies ? '，已收纳 ' + copies + ' 个文件' : ''));
+    showFailures(failures,p=>addPaths(p,parentId,position,details));
   }
 
   const explorer = createExplorer({
@@ -600,6 +719,9 @@
     menuFor: showItemMenu,
     addPaths,
     changed: itemsChanged,
+    organize,
+    moveMany,
+    undoOrganize,
     onRestoreChange: layoutDesktop,
     notify,
     escapeHtml,
@@ -652,6 +774,7 @@
     modalLayer.onclick = closeModal;
   }
   const closeModal = () => {
+    settingsOpen=false; sizeDraft=null;
     appRoot.inert = false;
     modalLayer.classList.add('hidden');
     modalLayer.innerHTML = '';
@@ -793,7 +916,7 @@
   function openEditItem(item) {
     openModal(
       '编辑项目',
-      `<div class="form-row"><label>显示名称</label><input id="editName" value="${escAttr(item.name)}" /></div><div class="form-row"><label>备注</label><textarea id="editNote">${escapeHtml(item.note || '')}</textarea></div><div class="form-row"><label>目标路径或网址</label><input id="editTarget" value="${escAttr(item.target || '')}" ${item.type === 'folder' || item.type === 'internal' ? 'disabled' : ''} /></div>`,
+      `<div class="form-row"><label>显示名称</label><input id="editName" value="${escAttr(item.name)}" /></div><div class="form-row"><label>备注</label><textarea id="editNote">${escapeHtml(item.note || '')}</textarea></div><div class="form-row"><label>目标路径或网址</label><input id="editTarget" value="${escAttr(item.target || '')}" ${item.type === 'folder' || item.type === 'internal' ? 'disabled' : ''} /></div>${!['folder','internal','url'].includes(item.type)?'<p class="form-help">'+(item.collected?'当前打开的是收纳副本':'当前打开的是原位置或外部引用')+' · 来源：'+escapeHtml(item.sourcePath||'原位置未知')+'</p>':''}`,
       [
         { label: '取消', className: 'secondary-button' },
         {
@@ -802,7 +925,7 @@
           run: () => {
             item.name = $('editName').value.trim() || item.name;
             item.note = $('editNote').value;
-            if (!$('editTarget').disabled) item.target = $('editTarget').value.trim();
+            if (!$('editTarget').disabled && item.target!==$('editTarget').value.trim()) {item.target=$('editTarget').value.trim();item.collected=false;item.missing=false;}
             closeModal();
             itemsChanged();
             notify('项目已更新');
@@ -832,6 +955,7 @@
   }
 
   function showProfileSearch(owner) {
+    if(scene==='demo') return notify('演示模式已暂停搜索');
     hideMenu();
     closeProfileSearch();
     quickSearch.classList.remove('hidden');
@@ -858,6 +982,7 @@
   }
 
   function selectMatch(index) {
+    if(index >= quickResults.children.length) appendMatches(Math.max(index+1,quickResults.children.length+20));
     const buttons = quickResults.children;
     buttons[activeMatch]?.setAttribute('aria-selected', 'false');
     activeMatch = index;
@@ -877,7 +1002,7 @@
 
   quickInput.oninput = () => {
     const q = quickInput.value.trim().toLowerCase();
-    matches = q ? config.items.filter((item) => matchesSearch(item, q)) : [];
+    matches = q ? ranked(q) : [];
     activeMatch = -1;
     quickInput.removeAttribute('aria-activedescendant');
     quickInput.setAttribute('aria-expanded', String(!!q));
@@ -887,19 +1012,30 @@
       quickResults.innerHTML = '<div class="profile-no-match" role="status">没有匹配的项目</div>';
       return;
     }
-    matches.forEach((item, index) => {
-      const row = document.createElement('button');
-      row.id = 'profileMatch' + index;
-      row.tabIndex = -1;
-      row.setAttribute('role', 'option');
-      row.title = item.name;
-      row.innerHTML = `<span class="match-icon">${iconFor(item)}</span><span class="match-name">${escapeHtml(item.name)}</span>${glyph('forward')}`;
-      row.onmousedown = (e) => e.preventDefault();
-      row.onclick = () => launchMatch(index);
-      quickResults.appendChild(row);
-    });
+    appendMatches(20);
     selectMatch(0);
-    loadIcons(quickResults);
+  };
+  function appendMatches(limit = quickResults.children.length + 20) {
+    const fragment = document.createDocumentFragment();
+    for (let index=quickResults.children.length; index<Math.min(matches.length,limit);index++) {
+      const item=matches[index];
+      const row=document.createElement('button');
+      row.id='profileMatch'+index;
+      row.tabIndex=-1;
+      row.setAttribute('role','option');
+      const source=desktopSearch.source(item,config.folders);
+      row.title=item.name+' · '+source;
+      row.innerHTML=`<span class="match-icon">${iconFor(item)}</span><span class="match-name">${escapeHtml(item.name)}<small>${escapeHtml(source)}</small></span>${glyph('forward')}`;
+      row.onmousedown=e=>e.preventDefault();
+      row.onclick=()=>launchMatch(index);
+      row.oncontextmenu=e=>{e.preventDefault(); showItemMenu(e.clientX,e.clientY,item);};
+      fragment.appendChild(row);
+    }
+    const first=quickResults.children.length;quickResults.appendChild(fragment);
+    for(let i=first;i<quickResults.children.length;i++)loadIcons(quickResults.children[i]);
+  }
+  quickResults.onscroll=()=>{
+    if(quickResults.scrollTop+quickResults.clientHeight>=quickResults.scrollHeight-70 && quickResults.children.length<matches.length) appendMatches();
   };
   quickInput.onkeydown = (e) => {
     if (e.isComposing || !matches.length) return;
@@ -908,7 +1044,7 @@
       launchMatch(activeMatch);
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
-      selectMatch((activeMatch + (e.key === 'ArrowUp' ? -1 : 1) + matches.length) % matches.length);
+      selectMatch(clamp(activeMatch+(e.key==='ArrowUp'?-1:1),0,matches.length-1));
     }
   };
   $('closeProfileSearch').onclick = () => closeProfileSearch(true);
@@ -926,10 +1062,11 @@
   quickSearch.oncontextmenu = (e) => e.stopPropagation();
 
   function focusSearch() {
+    if(scene==='demo') return notify('演示模式已暂停搜索');
     hideMenu();
     if (explorer.visible()) explorer.minimize();
     openInternal('search');
-    $('searchInput').select();
+    if($('searchInput'))$('searchInput').select();else if($('profileButton'))showProfileSearch($('profileButton'));
   }
   function setQuery(value) {
     searchQuery = value;
@@ -989,17 +1126,18 @@
     closeProfileSearch();
     const search = config.widgets.find((w) => w.type === 'search');
     // A hidden search field must never leave the desktop silently filtered.
-    if (searchQuery && (search.visible === false || search.collapsed)) {
+    if (searchQuery && (!visibleWidgets().some(w=>w.type==='search') || search.collapsed)) {
       searchQuery = '';
       pageIndex = 0;
     }
     todoDraft = widgets.querySelector('.todo-input')?.value ?? todoDraft;
     widgets.replaceChildren();
-    for (const widget of config.widgets.filter((w) => w.visible !== false)) {
+    wasCompact=compact();responsiveSignature='';
+    for (const widget of visibleWidgets()) {
       const type = widget.type;
       const el = document.createElement('section');
       el.className = 'widget ' + type;
-      el.classList.toggle('collapsed', Boolean(widget.collapsed));
+      el.classList.toggle('collapsed', Boolean(widget.collapsed) && !compact());
       el.dataset.type = type;
       el.dataset.id = widget.id;
       el.style.setProperty('--widget-opacity', widget.opacity ?? 0.86);
@@ -1028,6 +1166,7 @@
         body.innerHTML = `<form class="todo-form"><button aria-label="添加待办" title="添加待办">${glyph('add')}</button>
           <input class="todo-input" placeholder="添加待办，回车确认" aria-label="添加待办内容" maxlength="500"></form>
           <div class="todo-list" tabindex="0"></div>`;
+        el.querySelector('.widget-title').onclick=()=>{if(shortWidget('todo',115))openTodoEditor();};
         const input = body.querySelector('.todo-input');
         input.value = todoDraft;
         body.querySelector('form').onsubmit = (e) => {
@@ -1045,6 +1184,7 @@
           '<textarea class="note-area" aria-label="快速笔记" placeholder="记下此刻的想法…" spellcheck="false"></textarea>';
         const area = body.querySelector('textarea');
         area.value = config.note || '';
+        el.querySelector('.widget-title').onclick=()=>{if(shortWidget('note',82))openNoteEditor();};
         area.oninput = () => {
           config.note = area.value;
           debounceSave();
@@ -1053,6 +1193,7 @@
         tools.innerHTML = `<button class="today" title="回到本月">今</button>
           <button title="上个月" aria-label="上个月">${glyph('left')}</button>
           <button title="下个月" aria-label="下个月">${glyph('right')}</button>`;
+        el.querySelector('.widget-title').onclick=()=>{if(shortWidget('calendar',150))openCalendar();};
         tools.querySelectorAll('button').forEach((button, i) => {
           button.onclick = () => {
             monthOffset = i === 0 ? 0 : monthOffset + (i === 1 ? -1 : 1);
@@ -1071,7 +1212,8 @@
     }
     player.mount(
       widgets.querySelector('.widget.video'),
-      config.widgets.find((w) => w.type === 'video')
+      config.widgets.find((w) => w.type === 'video'),
+      scene!=='normal'||compact()||mediaPaused||retainVideo
     );
     renderUsername();
     renderTodoList();
@@ -1108,6 +1250,12 @@
     const cal = widgets.querySelector('.calendar');
     if (!cal) return;
     const now = new Date();
+    if(shortWidget('calendar',150)){
+      const start=new Date(now.getFullYear(),now.getMonth(),now.getDate()-now.getDay());
+      cal.querySelector('.widget-title span').textContent= (now.getMonth()+1)+'月'+now.getDate()+'日';
+      cal.querySelector('.widget-body').innerHTML='<div class="calendar-grid" style="--rows:1">'+Array.from('日一二三四五六',d=>'<span>'+d+'</span>').join('')+Array.from({length:7},(_,i)=>{const d=new Date(start);d.setDate(start.getDate()+i);return '<b'+(i===now.getDay()?' class="active" aria-current="date"':'')+'>'+d.getDate()+'</b>';}).join('')+'</div>';
+      return;
+    }
     const month = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
     const year = month.getFullYear(),
       m = month.getMonth();
@@ -1148,6 +1296,13 @@
     const container = widgets.querySelector('.todo-list');
     if (!container) return;
     const done = config.todos.filter((t) => t.done).length;
+    if(shortWidget('todo',115)){
+      const first=config.todos.find(t=>!t.done);
+      widgets.querySelector('.todo .widget-tools').textContent=(config.todos.length-done)+' 条';
+      container.innerHTML='<button class="compact-todo" title="展开待办">'+escapeHtml(first?.text||'暂无待办')+'</button>';
+      container.firstElementChild.onclick=openTodoEditor;
+      return;
+    }
     widgets.querySelector('.todo .widget-tools').textContent = done + ' / ' + config.todos.length;
     container.innerHTML =
       config.todos
@@ -1178,6 +1333,7 @@
     debounceSave();
   }
   function hideWidget(widget) {
+    if(widget.type==='video'){retainVideo=false;player.reset();}
     updateWidgetState(widget, { visible: false });
     notify('已隐藏，可右键桌面选择“添加组件”恢复');
   }
@@ -1259,6 +1415,7 @@
     }
   }
   function saveBoxes(next, resized) {
+    if((compact()||scene!=='normal') && resized!== "video") return layoutDesktop();
     const width = desktop.clientWidth,
       height = desktop.clientHeight;
     for (const box of next) {
@@ -1347,7 +1504,7 @@
     const header = el.querySelector('.widget-header');
     const action = el.querySelector('.utility-handle');
     const floating = widget.type === 'video';
-    const locked = () => (floating ? player.maximized() : config.desktop.locked);
+    const locked = () => (floating ? player.maximized() : config.desktop.locked||compact()||scene!=='normal');
     // A drag starting on a launcher must not also click it on release.
     let dragged = false;
     if (action) {
@@ -1505,6 +1662,7 @@
   }
 
   function openSettings(initialTab) {
+    if (!settingsOpen) { sizeDraft=null; settingsOpen=true; }
     const tabs = [
       ['appearance', 'palette', '外观'],
       ['layout', 'layout', '布局'],
@@ -1520,6 +1678,7 @@
       '<div id="settingsContent"></div>',
       [
         { label: glyph('power') + '关闭软件', className: 'danger-button quit-button', run: quitApp },
+      {label:'取消未应用尺寸',run:closeModal},
         {
           label: '保存设置',
           className: 'primary-button',
@@ -1770,9 +1929,12 @@
         <button class="secondary-button" id="importConfig" aria-label="导入桌面配置">导入配置</button>
       </div>
       <div class="preference-row">
-        <div>本地备份<small>保存当前桌面，并将上次保存的配置留作备份。</small></div>
+        <div>本地备份<small>手动快照独立保存；自动备份轮换，恢复前可预览。</small></div>
         <button class="secondary-button" id="backupConfig">立即保存备份</button>
+        <button class="secondary-button" id="restoreBackup">恢复备份</button>
       </div>
+      <div class="preference-row"><div>系统托盘<small>单击唤回窗口，右键归位、暂停媒体或退出。</small></div><input type="checkbox" id="trayEnabled" ${config.settings.trayEnabled!==false?"checked":""}></div>
+      <div class="preference-row"><div>失效路径</div><button class="secondary-button" id="repairPaths">批量修复</button><button class="secondary-button" id="checkPaths">重新检测</button></div>
       <p id="systemInfo" class="form-help"></p>
     </div>`;
   }
@@ -1950,10 +2112,11 @@
       });
       on('customSize', 'input', (event) => {
         event.stopPropagation();
+        sizeDraft={width:$('desktopWidth').value,height:$('desktopHeight').value};
         $('customSize').dataset.edited = 'true';
       });
       for (const choice of modalLayer.querySelectorAll('input[name="windowWidth"]')) {
-        choice.onchange = () => configureWindow({ width: choice.value, position: null });
+        choice.onchange = () => {sizeDraft=null; configureWindow({ width: choice.value, position: null });};
       }
       on('windowLocked', 'change', async (e) => {
         const locked = e.target.checked;
@@ -2010,21 +2173,19 @@
         const result = await window.moyu.exportConfig(config);
         if (result.ok) notify('桌面配置已导出');
       });
-      on('importConfig', 'click', async () => {
-        const result = await window.moyu.importConfig();
-        if (result.ok) {
-          player.reset();
-          config = result.config;
-          await window.moyu.configureWindow(config.desktop.window);
-          closeModal();
-          renderAll();
-          debounceSave();
-          notify('桌面配置已导入');
-        } else if (result.error) notify(result.error);
+      on('importConfig','click',async()=>{
+        const result=await window.moyu.importConfig();
+        if(result.ok) previewReplacement(result.config,'导入配置');
+        else if(result.error) notify(result.error);
       });
-      on('backupConfig', 'click', async () => {
-        if (await saveNow()) notify('配置备份已更新');
+      on('backupConfig','click',async()=>{
+        const result=await window.moyu.snapshotConfig(config);
+        notify(result.ok?'独立手动快照已保存':'备份失败：'+result.error);
       });
+      on('restoreBackup','click',showBackups);
+      on('trayEnabled','change',e=>{config.settings.trayEnabled=e.target.checked; debounceSave();});
+      on('repairPaths','click',repairPaths);
+      on('checkPaths','click',()=>checkMissing(true));
       window.moyu.systemInfo().then((info) => {
         if ($('systemInfo'))
           $('systemInfo').textContent =
@@ -2033,6 +2194,45 @@
     }
   }
 
+  async function previewReplacement(next,title) {
+    const current=clone(config), origin=modalLayer.firstElementChild;
+    const local=next.items.filter(i=>['file','exe','image','directory'].includes(i.type));
+    const missing=(await Promise.all(local.map(async i=>!(await window.moyu.pathExists(i.target))))).filter(Boolean).length;
+    if(modalLayer.firstElementChild!==origin)return;
+    const oldIds=new Map(current.items.map(i=>[i.id,i])), newIds=new Set(next.items.map(i=>i.id));
+    const added=next.items.filter(i=>!oldIds.has(i.id)),removed=current.items.filter(i=>!newIds.has(i.id)),changed=next.items.filter(i=>oldIds.has(i.id)&&JSON.stringify(oldIds.get(i.id))!==JSON.stringify(i));
+    const labels=items=>items.slice(0,30).map(i=>escapeHtml(i.name)).join('、')+(items.length>30?' 等 '+items.length+' 项':'');
+    openModal(title,`<p>即将替换当前桌面：${current.items.length} → ${next.items.length} 个项目，${current.todos.length} → ${next.todos.length} 条待办，笔记 ${current.note.length} → ${next.note.length} 字。</p><p>${missing} 个路径暂时不可用。确认前不会修改配置；确认时先创建独立恢复点，磁盘原件不受影响。</p><div id="replacementDiff" class="hidden"><p>新增 ${added.length} 项：${labels(added)||'无'}</p><p>移除 ${removed.length} 项：${labels(removed)||'无'}</p><p>更新 ${changed.length} 项：${labels(changed)||'无'}</p><p>笔记：${current.note===next.note?'不变':'内容将替换'}</p></div>`,[
+      {label:'取消'},{label:'查看差异',run:()=>$('replacementDiff').classList.toggle('hidden')},
+      {label:'确认替换',className:'primary-button',run:async()=>{
+        if(!next.items.length && !confirm('导入的是空桌面，确定继续吗？')) return;
+        clearTimeout(saveTimer); busy=true; modalLayer.inert=true;
+        try {
+          if(pendingWallpaper)await pendingWallpaper;
+          await saveQueue;
+          const r=await window.moyu.replaceConfig(config,next);
+          if(!r.ok) return notify('替换失败：'+r.error);
+          player.reset(); config=r.config; undoMove=null; scene='normal'; closeModal();
+          await window.moyu.configureWindow(config.desktop.window);
+          renderAll(); checkMissing(); notify('已替换桌面，恢复点可在设置中查看');
+        } finally {busy=false;modalLayer.inert=false;}
+      }}
+    ]);
+    modalLayer.querySelector('[data-modal-action="0"]').focus();
+  }
+  async function showBackups() {
+    let list;try{list=await window.moyu.listBackups();}catch(e){return notify('读取备份失败：'+e.message);}
+    openModal('恢复备份',list.length?list.map(b=>`<button class="backup-entry secondary-button" data-backup="${escAttr(b.id)}">${escapeHtml(new Date(b.at).toLocaleString())} · ${({manual:'手动',auto:'自动',before:'替换前'})[b.kind]} · ${b.count} 项</button>`).join(''):'尚无可用备份',[{label:'取消'}]);
+    modalLayer.querySelectorAll('[data-backup]').forEach(b=>b.onclick=async()=>{
+      const r=await window.moyu.previewBackup(b.dataset.backup);
+      if(r.ok) previewReplacement(r.config,'恢复备份'); else notify(r.error);
+    });
+  }
+  async function checkMissing(report=false) {
+    const checks=config.items.filter(i=>['file','exe','image','directory'].includes(i.type));
+    for(let i=0;i<checks.length;i+=24) await Promise.all(checks.slice(i,i+24).map(async item=>{item.missing=!(await window.moyu.pathExists(item.target).catch(()=>false));}));
+    renderDesktop(); explorer.refresh(); if(report) notify('检测完成：'+checks.filter(i=>i.missing).length+' 项失效');
+  }
   // The window and the desktop's contents have independent locks.
   function syncWindowControls() {
     const options = config.desktop.window;
@@ -2040,7 +2240,8 @@
     if (!$('customSize')) return;
     $('windowLocked').checked = options.locked;
     $('customSize').classList.toggle('hidden', options.locked);
-    delete $('customSize').dataset.edited;
+    if(sizeDraft) { $('customSize').dataset.edited='true'; $('desktopWidth').value=sizeDraft.width; $('desktopHeight').value=sizeDraft.height; }
+    else delete $('customSize').dataset.edited;
     for (const choice of modalLayer.querySelectorAll('input[name="windowWidth"]')) {
       choice.checked = choice.value === options.width;
     }
@@ -2057,16 +2258,14 @@
     }
   }
   async function applyWindowSize() {
-    if (!$('customSize')?.dataset.edited || config.desktop.window.locked) return true;
-    const w = $('desktopWidth'),
-      h = $('desktopHeight');
-    if (!w.checkValidity() || !h.checkValidity()) {
+    if (!sizeDraft || config.desktop.window.locked) return true;
+    const width=Number(sizeDraft.width),height=Number(sizeDraft.height);
+    if (!Number.isInteger(width)||!Number.isInteger(height)||width<320||height<420) {
       notify('请输入整数，宽度至少 320，高度至少 420');
-      (!w.checkValidity() ? w : h).select();
       return false;
     }
-    const size = { width: w.valueAsNumber, height: h.valueAsNumber };
-    await configureWindow({ width: 'custom', size });
+    sizeDraft=null;
+    await configureWindow({width:'custom',size:{width,height}});
     return true;
   }
   async function configureWindow(changes) {
@@ -2201,6 +2400,8 @@
     if (!isDesktopTarget(e.target)) return;
     e.preventDefault();
     const rect = desktopItems.getBoundingClientRect();
+    const multi=e.dataTransfer.getData('text/moyu-items');
+    if(multi){try{const target=itemById(e.target.closest('.desktop-item')?.dataset.id);organize(JSON.parse(multi),target?.type==='folder'?target.target:null);}catch{}return;}
     const id = e.dataTransfer.getData('text/moyu-item');
     const item = itemById(id);
     const target = itemById(e.target.closest('.desktop-item')?.dataset.id);
@@ -2211,9 +2412,10 @@
     const position = { x, y, placedAt: Date.now() };
     if (item && !config.desktop.locked) {
       if (folder && item.type !== 'folder') {
-        item.parentId = folder.target;
+        organize([item.id],folder.target);
         notify('已移动到文件夹“' + folder.name + '”');
       } else {
+        rememberMove([item.id]);
         Object.assign(item, position);
       }
       itemsChanged();
@@ -2280,6 +2482,7 @@
       if (e.key.toLowerCase() === 'k') {
         e.preventDefault();
         focusSearch();
+      } else if(e.key.toLowerCase()==='z'&&!e.target.closest('input,textarea,[contenteditable]')) {e.preventDefault();undoOrganize();
       } else if (e.key === ',') {
         e.preventDefault();
         hideMenu();
@@ -2288,11 +2491,16 @@
     }
   });
   window.moyu.onNotice(notify);
+  window.moyu.onTrayAction(action=>{if(action==='quit')quitApp();else if(action==='center')resetWindow();else if(action==='pause')pauseMedia();});
   window.moyu.onRequestSave(async () => {
     if (config && (await saveNow())) notify('已保存布局。可右键桌面选择“退出软件”');
   });
   window.moyu.onInternalOpen(openInternal);
   function openInternal(id) {
+    if(scene==='demo' && ['note','recent','search','video','noteLauncher'].includes(id)) return notify('演示模式下已隐藏私人组件');
+    if(compact() && id==='note') return openNoteEditor();
+    if(compact() && id==='todo') return openTodoEditor();
+    if(compact() && id==='calendar') return openCalendar();
     const widget = config.widgets.find((w) => w.type === id);
     if (!widget) return notify('没有找到此组件');
     if (widget.visible === false || widget.collapsed) {
@@ -2302,6 +2510,7 @@
       debounceSave();
     }
     const el = widgets.querySelector('[data-type="' + id + '"]');
+    if(!el)return notify('当前场景已精简此组件，返回原布局查看');
     el.querySelector('textarea, input')?.focus();
     el.animate([{ borderColor: '#bbb7ff' }, { borderColor: 'rgba(255,255,255,.15)' }], 700);
   }
@@ -2313,7 +2522,7 @@
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
       hideMenu();
-      layoutDesktop();
+      if(wasCompact!==compact()) renderWidgets(); else layoutDesktop();
     });
   });
   (async () => {
@@ -2323,12 +2532,8 @@
     renderAll();
     appRoot.inert = false;
     setInterval(updateClock, 1000);
-    const checks = config.items.filter((item) => ['file', 'exe', 'image', 'directory'].includes(item.type));
-    await Promise.all(
-      checks.map(async (item) => {
-        item.missing = !(await window.moyu.pathExists(item.target));
-      })
-    );
-    if (checks.length) renderDesktop();
+    const notice=await window.moyu.configNotice();
+    if(notice) notify(notice,10000);
+    checkMissing();
   })();
 })();

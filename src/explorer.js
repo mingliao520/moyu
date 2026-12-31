@@ -9,6 +9,9 @@ function createExplorer({
   menuFor,
   addPaths,
   changed,
+  organize,
+  moveMany,
+  undoOrganize,
   onRestoreChange,
   notify,
   escapeHtml: esc,
@@ -41,6 +44,7 @@ function createExplorer({
       <button id="folderAdd">${glyph('add')}添加文件</button>
       <button id="folderEdit">${glyph('note')}编辑文件夹</button>
       <button id="folderReturn">${glyph('system')}移回桌面</button>
+      <button id="folderMove">移动所选</button><button id="folderUndo">撤销整理</button>
       <span class="spacer"></span>
       ${button('folderDetails', 'list', '详细信息')}${button('folderIcons', 'grid', '大图标')}
     </div>
@@ -55,7 +59,8 @@ function createExplorer({
   const filter = get('folderFilter'),
     files = get('folderFiles');
   let current = null,
-    selected = null,
+    selected = new Set(),
+    anchor = -1,
     history = [],
     cursor = -1;
   let sort = 'name',
@@ -71,7 +76,7 @@ function createExplorer({
   function close() {
     pane.classList.add('hidden');
     showRestore(false);
-    current = selected = null;
+    current = null; selected.clear(); anchor=-1;
     history = [];
     cursor = -1;
     files.replaceChildren();
@@ -87,7 +92,7 @@ function createExplorer({
       history.splice(++cursor);
       history.push(id);
     }
-    selected = null;
+    selected.clear(); anchor=-1;
     current = id;
     filter.value = '';
     files.scrollTop = 0;
@@ -122,7 +127,7 @@ function createExplorer({
     showFiles();
   }
   const location = (item) =>
-    item.type === 'folder' ? '我的桌面' : item.type === 'internal' ? '桌面组件' : item.target || '';
+    item.type === 'folder' ? '我的桌面' : item.type === 'internal' ? '桌面组件' : (item.collected?'收纳副本 · ':'')+(item.target||'')+(!item.sourcePath?' · 原位置未知':'');
   const label = (item) => types[item.type] || '文件';
   function showFiles() {
     const q = filter.value.trim().toLocaleLowerCase();
@@ -162,15 +167,28 @@ function createExplorer({
       `<div class="folder-empty">${folderIcon}<strong>${q ? '未找到匹配的项目' : '此文件夹为空'}</strong>
        <span>${q ? '请尝试其他名称' : '拖入文件或点击“添加文件”，原文件将留在原处。'}</span></div>`;
     loadIcons(files);
-    function select(item) {
-      selected = item?.id || null;
-      for (const row of files.querySelectorAll('.folder-entry'))
-        row.classList.toggle('selected', row.dataset.id === selected);
-      get('folderReturn').disabled = !selected || !current;
-      get('folderStatus').textContent =
-        items.length + ' 个项目' + (item ? '　|　已选择 1 个项目　·　' + item.name : '');
+    const refreshSelection=()=>{
+      for(const row of files.querySelectorAll('.folder-entry')){
+        row.classList.toggle('selected',selected.has(row.dataset.id));
+        row.setAttribute('aria-selected',String(selected.has(row.dataset.id)));
+      }
+      get('folderReturn').disabled=!selected.size||!current||getConfig().desktop.locked;
+      get('folderMove').disabled=!selected.size||getConfig().desktop.locked;
+      get('folderStatus').textContent=items.length+' 个项目'+(selected.size?'　|　已选择 '+selected.size+' 个项目':'');
+    };
+    for(const id of selected) if(!items.some(i=>i.id===id)) selected.delete(id);
+    function select(item,event,index) {
+      if(event?.shiftKey && anchor>=0 && item){
+        if(!event.ctrlKey&&!event.metaKey) selected.clear();
+        for(let i=Math.min(anchor,index);i<=Math.max(anchor,index);i++)selected.add(items[i].id);
+      } else if((event?.ctrlKey||event?.metaKey)&&item) {
+        if(selected.has(item.id))selected.delete(item.id);else selected.add(item.id);anchor=index;
+      } else {
+        selected.clear();if(item)selected.add(item.id);anchor=item?index:-1;
+      }
+      refreshSelection();
     }
-    select(items.find((i) => i.id === selected));
+    refreshSelection();
     files.querySelectorAll('.folder-entry').forEach((row, index) => {
       const item = items[index];
       const open = () => {
@@ -178,14 +196,20 @@ function createExplorer({
         openItem(item);
       };
       row.onclick = (e) => {
-        select(item);
-        if (e.detail === 0) open();
+        select(item,e,index);
+        if (e.detail === 0 && !e.ctrlKey && !e.shiftKey) open();
       };
       row.ondblclick = open;
+      row.draggable=!getConfig().desktop.locked;
+      row.ondragstart=e=>{
+        if(!selected.has(item.id))select(item,null,index);
+        e.dataTransfer.setData('text/moyu-items',JSON.stringify([...selected]));
+        e.dataTransfer.setData('text/moyu-item',item.id);
+      };
       row.oncontextmenu = (e) => {
         e.preventDefault();
-        select(item);
-        menuFor(e.clientX, e.clientY, item);
+        if(!selected.has(item.id))select(item,null,index);
+        if(selected.size>1)moveMany([...selected]);else menuFor(e.clientX,e.clientY,item);
       };
       row.onkeydown = (e) => {
         if (e.altKey || !['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
@@ -194,14 +218,30 @@ function createExplorer({
         const step = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: cols, ArrowUp: -cols }[e.key];
         const next = files.children[index + step];
         if (next) {
-          select(items[index + step]);
+          select(items[index + step],e,index+step);
           next.focus();
         }
       };
     });
-    files.onclick = (e) => {
-      if (e.target === files) select(null);
+    let rubber=null, suppressClick=false;
+    files.onpointerdown=e=>{
+      if(e.button!==0||e.target!==files||!icons)return;
+      const start={x:e.clientX,y:e.clientY}, prior=(e.ctrlKey||e.metaKey)?new Set(selected):new Set();
+      rubber=document.createElement('div');rubber.className='selection-box';document.body.appendChild(rubber);
+      files.setPointerCapture(e.pointerId);
+      files.onpointermove=ev=>{
+        const x=Math.min(start.x,ev.clientX),y=Math.min(start.y,ev.clientY),w=Math.abs(start.x-ev.clientX),h=Math.abs(start.y-ev.clientY);
+        if(w+h>4)suppressClick=true;
+        Object.assign(rubber.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
+        selected=new Set(prior);
+        for(const row of files.querySelectorAll('.folder-entry')){const r=row.getBoundingClientRect();if(r.left<x+w&&r.right>x&&r.top<y+h&&r.bottom>y)selected.add(row.dataset.id);}
+        refreshSelection();
+      };
+      files.onlostpointercapture=()=>{rubber?.remove();rubber=null;files.onpointermove=null;};
     };
+    files.onclick=e=>{if(e.target===files&&!suppressClick)select(null);suppressClick=false;};
+    files.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();selected=new Set(items.map(i=>i.id));refreshSelection();}};
+
   }
   function maximize() {
     const full = pane.classList.toggle('maximized');
@@ -245,12 +285,11 @@ function createExplorer({
   };
   get('folderEdit').onclick = () => editFolder(folderById(current));
   get('folderReturn').onclick = () => {
-    const item = getConfig().items.find((i) => i.id === selected);
-    if (!item || !current) return;
-    item.parentId = null;
-    changed();
-    notify('已移回桌面');
+    if(!selected.size||!current)return;
+    organize([...selected],null);selected.clear();notify('已移回桌面，可撤销');
   };
+  get('folderMove').onclick=()=>moveMany([...selected]);
+  get('folderUndo').onclick=undoOrganize;
   function add(paths, id) {
     if (!paths.length || (id && !folderById(id))) return;
     filter.value = '';
@@ -264,12 +303,13 @@ function createExplorer({
   files.ondragover = (e) => e.preventDefault();
   files.ondrop = (e) => {
     e.preventDefault();
+    const multi=e.dataTransfer.getData('text/moyu-items');
+    if(multi){try{organize(JSON.parse(multi),current);}catch{}return;}
     const id = e.dataTransfer.getData('text/moyu-item');
     if (id) {
       const item = getConfig().items.find((i) => i.id === id);
       if (item && item.type !== 'folder' && !getConfig().desktop.locked) {
-        item.parentId = current;
-        changed();
+        organize([id],current);
       }
       return;
     }

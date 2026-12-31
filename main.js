@@ -1,8 +1,9 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, screen, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { createConfigStore, validateConfig, atomicWrite } = require('./src/config-store');
 const popupStyles = require('./src/popup');
-const { checkDirectory, preparePath, storageError } = require('./src/storage');
+const { checkDirectory, preparePath, storageError, repairCandidates } = require('./src/storage');
 const { pathToFileURL } = require('node:url');
 const { createVideoView } = require('./src/video-view');
 const { minimumSize, windowOptions, createDesktopWindow } = require('./src/desktop-window');
@@ -26,11 +27,9 @@ const defaultConfig = {
   todos: [],
   note: '',
   recent: [],
-  settings: { theme: 'dark', confirmDelete: true, username: '', ...popupStyles.normalize() }
+  settings: { theme: 'dark', confirmDelete: true, trayEnabled: true, username: '', ...popupStyles.normalize() }
 };
 
-function dataFile() { return path.join(app.getPath('userData'), 'desktop-config.json'); }
-function backupFile() { return path.join(app.getPath('userData'), 'desktop-config.backup.json'); }
 function clone(value) { return JSON.parse(JSON.stringify(value)); }
 function mergeConfig(input) {
   const source = input && typeof input === 'object' ? input : {};
@@ -63,13 +62,7 @@ function mergeConfig(input) {
   });
   return result;
 }
-function safeWrite(file, value) {
-  const dir = path.dirname(file);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8');
-  try { fs.renameSync(tmp, file); } catch { fs.copyFileSync(tmp, file); fs.unlinkSync(tmp); }
-}
+const safeWrite = atomicWrite;
 // Only the local directory picker can set a copy destination. Imported
 // desktop layouts must never change where future files will be written.
 const storageFile = () => path.join(app.getPath('userData'), 'storage.json');
@@ -84,27 +77,34 @@ function readStorage() {
   }
 }
 let storage;
-function readConfig() {
-  try {
-    if (!fs.existsSync(dataFile())) { safeWrite(dataFile(), defaultConfig); return clone(defaultConfig); }
-    const value = JSON.parse(fs.readFileSync(dataFile(), 'utf8'));
-    return mergeConfig(value);
-  } catch (error) {
-    try { if (fs.existsSync(dataFile())) fs.copyFileSync(dataFile(), backupFile()); } catch {}
-    safeWrite(dataFile(), defaultConfig);
-    return clone(defaultConfig);
-  }
-}
+let configStore, tray, initialConfig;
+function readConfig() { return configStore.recover(); }
 function saveConfig(value) {
-  const safe = mergeConfig(value);
+  try { configStore.save(value); setTray(value.settings?.trayEnabled !== false); return { ok: true }; }
+  catch (error) { return { ok: false, error: error.message }; }
+}
+function summon() {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show(); mainWindow.focus();
+}
+function setTray(enabled) {
+  if (!enabled) { tray?.destroy(); tray = null; return; }
+  if (tray) return;
   try {
-    if (fs.existsSync(dataFile())) fs.copyFileSync(dataFile(), backupFile());
-    safeWrite(dataFile(), safe);
-    return { ok: true };
-  } catch (error) { return { ok: false, error: error.message }; }
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname,'build/icon.ico')));
+    tray.setToolTip('桌面摸鱼');
+    tray.on('click', summon);
+    tray.setContextMenu(Menu.buildFromTemplate([
+      {label:'唤回桌面',click:summon},
+      {label:'居中归位',click:()=>{summon(); mainWindow?.webContents.send('tray:action','center');}},
+      {label:'暂停媒体',click:()=>mainWindow?.webContents.send('tray:action','pause')},
+      {label:'退出软件',click:()=>mainWindow?.webContents.send('tray:action','quit')}
+    ]));
+  } catch { tray = null; }
 }
 function createWindow() {
-  const initial = readConfig().desktop.window;
+  const initial = initialConfig.desktop.window;
   desktopWindow = createDesktopWindow(screen, initial, options => {
     mainWindow.webContents.send('window:changed', options);
   });
@@ -136,14 +136,22 @@ function createWindow() {
   if (isDev) mainWindow.webContents.openDevTools({ mode: 'detach' });
 }
 
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.quit();
+else {
+app.on('second-instance', summon);
 app.whenReady().then(() => {
+  configStore = createConfigStore(app.getPath('userData'), defaultConfig, mergeConfig);
+  initialConfig = readConfig();
   storage = readStorage();
   createWindow();
+  setTray(initialConfig.settings.trayEnabled !== false);
   const fitWindow = () => desktopWindow.fit();
   screen.on('display-metrics-changed', fitWindow);
   screen.on('display-removed', fitWindow);
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
+}
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 // OS and config access belongs only to our own local top-level document.
@@ -160,6 +168,7 @@ handleDesktop('window:configure', (_event, options) => desktopWindow.configure(o
 handleDesktop('window:drag', (_event, command, edge) => desktopWindow.move(command, edge));
 handleDesktop('video:control', (_event, command, data) => videoView.control(command, data));
 handleDesktop('config:load', () => readConfig());
+handleDesktop('config:notice', () => configStore.notice());
 handleDesktop('config:save', (_event, value) => saveConfig(value));
 handleDesktop('system:info', () => ({ platform: process.platform, arch: process.arch, version: app.getVersion(), userData: app.getPath('userData') }));
 handleDesktop('dialog:files', async (_event, options = {}) => {
@@ -191,6 +200,9 @@ handleDesktop('storage:prepare', async (_event, source) => {
   try { return await preparePath(source, storage.directory); }
   catch (error) { return { error: storageError(error) }; }
 });
+handleDesktop('storage:repair', async (_event, oldRoot,newRoot,items)=>{
+  try {return {ok:true,rows:await repairCandidates(oldRoot,newRoot,items)};}catch(e){return {ok:false,error:e.message};}
+});
 handleDesktop('item:icon', async (_event, target) => {
   if (typeof target !== 'string' || !path.isAbsolute(target) || target.startsWith('\\\\')) return '';
   try {
@@ -214,7 +226,7 @@ handleDesktop('item:reveal', async (_event, target) => {
   if (!fs.existsSync(resolved)) return { ok: false, error: '路径不存在' };
   shell.showItemInFolder(resolved); return { ok: true };
 });
-handleDesktop('path:exists', (_event, target) => Boolean(target && fs.existsSync(path.resolve(String(target)))));
+handleDesktop('path:exists', async (_event, target) => { if (typeof target !== 'string' || !path.isAbsolute(target)) return false; try { await fs.promises.access(target); return true; } catch { return false; } });
 handleDesktop('path:kind', (_event, target) => {
   try {
     const resolved = path.resolve(String(target || ''));
@@ -230,7 +242,17 @@ handleDesktop('config:export', async (_event, config) => {
 handleDesktop('config:import', async () => {
   const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'], filters: [{ name: '桌面配置', extensions: ['json'] }] });
   if (result.canceled || !result.filePaths[0]) return { ok: false, canceled: true };
-  try { const value = JSON.parse(fs.readFileSync(result.filePaths[0], 'utf8')); return { ok: true, config: mergeConfig(value) }; } catch (error) { return { ok: false, error: '配置文件无法读取' }; }
+  try { const value = validateConfig(JSON.parse(fs.readFileSync(result.filePaths[0], 'utf8')), true); return { ok: true, config: mergeConfig(value) }; } catch (error) { return { ok: false, error: '拒绝导入：' + error.message }; }
+});
+handleDesktop('config:snapshot', (_event, value) => {
+  try { return {ok:true, id:configStore.snapshot(mergeConfig(validateConfig(value)))}; } catch(e) { return {ok:false,error:e.message}; }
+});
+handleDesktop('config:list', () => configStore.list());
+handleDesktop('config:preview', (_event,id) => {
+  try { return {ok:true,config:configStore.preview(id)}; } catch(e) { return {ok:false,error:e.message}; }
+});
+handleDesktop('config:replace', (_event,current,next) => {
+  try { const config=configStore.replace(current,next); setTray(config.settings.trayEnabled!==false); return {ok:true,config}; } catch(e) { return {ok:false,error:e.message}; }
 });
 handleDesktop('app:reload', () => { if (mainWindow) mainWindow.reload(); return { ok: true }; });
 handleDesktop('app:quit', () => { if (mainWindow) { mainWindow.__allowClose = true; mainWindow.close(); } app.quit(); return { ok: true }; });

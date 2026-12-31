@@ -18,6 +18,7 @@ function createWallpaper(layer, notify) {
   };
   const twilight = 'url("twilight.svg") center 68% / cover no-repeat #121930';
   let current, cancelPending;
+  let manuallyPaused=false;
 
   function adjust(bg) {
     const root = layer.parentElement;
@@ -59,7 +60,7 @@ function createWallpaper(layer, notify) {
   function syncPlayback() {
     const video = current;
     if (!(video instanceof HTMLVideoElement)) return;
-    if (document.hidden) video.pause();
+    if (document.hidden || manuallyPaused) video.pause();
     else
       video.play().catch((error) => {
         if (video === current && error.name !== 'AbortError') notify('视频壁纸无法播放，请更换文件或编码格式');
@@ -91,6 +92,7 @@ function createWallpaper(layer, notify) {
       notify('请选择支持的本地图片、GIF 或视频文件');
       return false;
     }
+    if (manuallyPaused && bg.type==='gif') {paint(twilight);return true;}
     if (current?.src === url) return true;
     const isVideo = bg.type === 'video';
     const media = document.createElement(isVideo ? 'video' : 'img');
@@ -107,6 +109,7 @@ function createWallpaper(layer, notify) {
         cancelPending = null;
         media.onload = media.onloadeddata = media.onerror = null;
         if (success) {
+          if(manuallyPaused&&bg.type==='gif'){release(media);paint(twilight);resolve(true);return;}
           paint('#101426', media);
           if (isVideo) {
             media.onerror = () => {
@@ -151,6 +154,8 @@ function createWallpaper(layer, notify) {
 
   return {
     adjust,
+    pause:()=>{manuallyPaused=true;if(current instanceof HTMLVideoElement)current.pause();else if(current&&typeOf(current.src)==='gif')paint(twilight);},
+    resume:bg=>{manuallyPaused=false;show(bg);syncPlayback();},
     show,
     restore,
     preview,
