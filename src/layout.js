@@ -102,6 +102,11 @@ const desktopLayout = (() => {
       const inset = Math.min(136, Math.max(0, width - panelWidth - w - spacing));
       put('video', width - w - inset, 0, w, h);
     }
+    if(shown.has('customApp')){
+      const w=Math.min(width,Math.max(280,Math.round(width*.47)));
+      const h=Math.min(height,Math.max(220,Math.round(height*.62)));
+      put('customApp',Math.max(0,width-w-16),Math.max(0,Math.round((height-h)*.25)),w,h);
+    }
     return boxes;
   }
 
@@ -122,6 +127,7 @@ const desktopLayout = (() => {
     noteLauncher: [44, 44],
     favorites: [150, 66],
     video: [218, 176],
+    customApp: [260, 180],
   };
   // Candidate positions include the projection of the pointer, the screen limits and
   // every neighbouring edge. The nearest legal position can lie between grid lines.
@@ -253,15 +259,14 @@ const desktopLayout = (() => {
   }
 
   function arrangeDesktop(boxes, arrange) {
-    const video = boxes.find((b) => b.type === 'video');
-    if (!video) return arrange(boxes);
-    const tiles = boxes.filter((b) => b !== video);
-    const next = arrange(tiles);
-    return [...next, video];
+    const floating=boxes.filter(b=>['video','customApp'].includes(b.type));
+    if(!floating.length)return arrange(boxes);
+    const tiles=boxes.filter(b=>!floating.includes(b));
+    return [...arrange(tiles),...floating];
   }
 
   function moveWidget(boxes, type, x, y, width, height) {
-    if (type === 'video') {
+    if (['video','customApp'].includes(type)) {
       const box = boxes.find((b) => b.type === type);
       const edge = (n, limit) => (n < magnets ? 0 : n > limit - magnets ? limit : Math.round(n));
       return boxes.map((b) => (b === box ? { ...b, x: edge(x, width - b.w), y: edge(y, height - b.h) } : b));
@@ -299,7 +304,7 @@ const desktopLayout = (() => {
     const [minW, minH] = minimum[type];
     const targetW = clamp(Math.round(w), minW, allowReposition ? width : width - current.x);
     const targetH = clamp(Math.round(h), minH, allowReposition ? height : height - current.y);
-    if (type === 'video') {
+    if (['video','customApp'].includes(type)) {
       const x = Math.min(current.x, width - targetW);
       const y = Math.min(current.y, height - targetH);
       return boxes.map((b) => (b === current ? { ...current, x, y, w: targetW, h: targetH } : b));
@@ -351,7 +356,7 @@ const desktopLayout = (() => {
     return { size, w, h };
   }
   function itemLayout(items, settings, width, height, widgets, navigation) {
-    widgets = widgets.filter((b) => b.type !== 'video');
+    widgets = widgets.filter(b=>!['video','customApp'].includes(b.type));
     const { size, w, h } = iconDimensions(settings);
     const slots = [];
     // Fit columns to the open stretches of each row, so a partially covered

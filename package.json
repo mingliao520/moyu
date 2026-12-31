@@ -1,6 +1,6 @@
 {
   "name": "moyu-desktop",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "description": "桌面摸鱼 - 桌面式个人工作收纳盒",
   "main": "main.js",
   "author": "mingliao520",
@@ -13,6 +13,7 @@
     "test:window": "electron tests/window-smoke.js",
     "test:video": "electron tests/video-smoke.js",
     "test:upgrade": "electron tests/upgrade-smoke.js",
+    "test:native-app": "electron tests/native-app-smoke.js",
     "test:windows-shortcuts": "electron tests/windows-shortcuts-smoke.js",
     "test:scenes": "electron tests/scenes-smoke.js",
     "dev": "electron . --dev",

@@ -386,3 +386,18 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 .todo.summary-view .todo-form {height:26px}
 .todo.summary-view .todo-list {overflow:hidden}
 .brand-sub {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Native stage is sized by the desktop; its Win32 child is clipped to it. */
+.widget.customApp { z-index: 11; }
+.customApp .widget-body { display:flex;flex-direction:column;min-height:0;padding-bottom:14px; }
+.native-app-home { flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;overflow:auto;text-align:center; }
+.native-app-home button { max-width:100%; }
+.native-app-home small,.native-app-last { color:var(--muted);font-size:12px; }
+.native-app-stage { flex:1;min-height:0;min-width:0;background:#111827;border:1px solid rgba(255,255,255,.12);border-radius:4px;display:grid;place-items:center;text-align:center;padding:10px;color:#a5b4c7;font-size:12px;overflow:hidden; }
+.native-app-picker { display:grid;gap:7px;max-height:48vh;overflow:auto; }
+.native-window-choice { display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:10px 12px;border:1px solid var(--border,rgba(255,255,255,.14));border-radius:9px;background:rgba(127,127,127,.1);color:inherit; }
+.native-window-choice:hover { background:rgba(127,127,127,.22); }
+.native-window-choice strong { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%; }
+.native-window-choice small { color:var(--muted); }
+
+.customApp .widget-tools button[data-native-app] { width:auto; padding:0 7px; font-size:12px; }

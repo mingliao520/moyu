@@ -8,12 +8,15 @@ const shellMetadata=createShellMetadata({app});
 const popupStyles = require('./src/popup');
 const { checkDirectory, preparePath, storageError, repairCandidates } = require('./src/storage');
 const { pathToFileURL } = require('node:url');
+const { createNativeAppView } = require('./src/native-app-view');
 const { createVideoView } = require('./src/video-view');
 const { minimumSize, windowOptions, createDesktopWindow } = require('./src/desktop-window');
 const desktopURL = pathToFileURL(path.join(__dirname, 'src/index.html')).href;
 
 let mainWindow;
 let videoView;
+let nativeAppView;
+let nativeTransition=false;
 let desktopWindow;
 const isDev = process.argv.includes('--dev');
 const launcherTypes = ['newFolder', 'todoLauncher', 'noteLauncher'];
@@ -24,8 +27,8 @@ const defaultConfig = {
   pinnedIds: [],
   desktop: { window: windowOptions(), mode: 'desktop', layout: 'grid', iconSize: 74, showLabels: true, locked: false, page: 0, pages: 1 },
   background: { type: 'twilight', color: '#111827', color2: '#312e81', image: '', gif: '', video: '', fit: 'cover', blur: 0, opacity: 1, overlay: 0.12, themeName: '暮色山湖' },
-  widgets: ['clock', 'todo', 'note', 'calendar', 'recent', 'system', 'date', 'profile', 'search', 'add', ...launcherTypes, 'settings', 'favorites', 'video'].map(type => ({
-    id: type, type, visible: !['date', 'system', 'favorites', 'video'].includes(type), opacity: .86
+  widgets: ['clock', 'todo', 'note', 'calendar', 'recent', 'system', 'date', 'profile', 'search', 'add', ...launcherTypes, 'settings', 'favorites', 'video', 'customApp'].map(type => ({
+    id: type, type, visible: !['date', 'system', 'favorites', 'video', 'customApp'].includes(type), opacity: .86
   })),
   todos: [],
   note: '',
@@ -101,7 +104,7 @@ function readConfig() {
   }
   return legacyStore.recover();
 }
-function activateScene(id) {
+async function activateScene(id) {
   let opened;
   if(id==='legacy') opened={scene:null,store:legacyStore,config:legacyStore.recover()};
   else {
@@ -111,6 +114,8 @@ function activateScene(id) {
   }
   // Do not change the active writer until the target is readable and the
   // selection is persisted successfully.
+  nativeTransition=true;
+  try{await nativeAppView?.release();}finally{nativeTransition=false;}
   sceneService.select(storage.directory,opened.scene);
   configStore=opened.store;activeScene=opened.scene;sceneNotice=opened.store.notice();
   setTray(opened.config.settings?.trayEnabled!==false);
@@ -159,6 +164,7 @@ function createWindow() {
   mainWindow.webContents.on('will-navigate', event => event.preventDefault());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   videoView = createVideoView(mainWindow);
+  nativeAppView = createNativeAppView(mainWindow);
   mainWindow.loadURL(desktopURL);
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.webContents.on('before-input-event', (event, input) => {
@@ -210,12 +216,13 @@ function handleDesktop(channel, handler) {
 }
 handleDesktop('window:configure', (_event, options) => desktopWindow.configure(options));
 handleDesktop('window:drag', (_event, command, edge) => desktopWindow.move(command, edge));
+handleDesktop('native-app:control', async (_event,command,data,id)=>{try{assertScene(id);if(nativeTransition&&['attach','list'].includes(command))throw Error('正在切换或退出桌面');return await nativeAppView.control(command,data);}catch(e){return {ok:false,error:e.message};}});
 handleDesktop('video:control', (_event, command, data) => videoView.control(command, data));
 handleDesktop('config:load', () => readConfig());
 handleDesktop('config:notice', () => sceneNotice||configStore.notice());
 handleDesktop('config:save', (_event,value,id) => saveConfig(value,id));
 handleDesktop('scene:info',()=>sceneInfo());
-handleDesktop('scene:switch',(_event,id,from)=>{try{assertScene(from);return activateScene(id);}catch(e){return {ok:false,error:e.message};}});
+handleDesktop('scene:switch',async (_event,id,from)=>{try{assertScene(from);return await activateScene(id);}catch(e){return {ok:false,error:e.message};}});
 handleDesktop('scene:create',async (_event,options,from,current)=>{
   try {assertScene(from);if(!storage.directory)throw Error('请先设置本地收纳目录');
     const name=safeName(options?.name);
@@ -224,7 +231,7 @@ handleDesktop('scene:create',async (_event,options,from,current)=>{
     assertScene(from);
     sceneService.ensureDefault(storage.directory,mergeConfig(validateConfig(current)),name);
     const created=sceneService.create(storage.directory,name,options?.template,current.desktop?.window,existingFolder);
-    return activateScene(created.id);
+    return await activateScene(created.id);
   }catch(e){return {ok:false,error:e.message};}
 });
 handleDesktop('scene:rename',(_event,id,name)=>{try{const target=sceneService.list(storage.directory).find(s=>s.id===id);if(!target)throw Error('场景不存在');const renamed=sceneService.rename(storage.directory,target,name);if(activeScene?.id===id)activeScene=renamed;return sceneInfo();}catch(e){return {ok:false,error:e.message};}});
@@ -305,9 +312,9 @@ handleDesktop('config:list', () => {assertScene();return configStore.list();});
 handleDesktop('config:preview', (_event,id) => {
   try { assertScene();return {ok:true,config:configStore.preview(id)}; } catch(e) { return {ok:false,error:e.message}; }
 });
-handleDesktop('config:replace', (_event,current,next) => {
-  try { assertScene();const config=configStore.replace(current,next); setTray(config.settings.trayEnabled!==false); return {ok:true,config}; } catch(e) { return {ok:false,error:e.message}; }
+handleDesktop('config:replace', async (_event,current,next) => {
+  try { assertScene();nativeTransition=true;try{await nativeAppView?.release();}finally{nativeTransition=false;}const config=configStore.replace(current,next); setTray(config.settings.trayEnabled!==false); return {ok:true,config}; } catch(e) { return {ok:false,error:e.message}; }
 });
-handleDesktop('app:reload', () => { if (mainWindow) mainWindow.reload(); return { ok: true }; });
-handleDesktop('app:quit', () => { if (mainWindow) { mainWindow.__allowClose = true; mainWindow.close(); } app.quit(); return { ok: true }; });
+handleDesktop('app:reload', async () => { try{nativeTransition=true;await nativeAppView?.release();if (mainWindow) mainWindow.reload();return {ok:true};}catch(e){return {ok:false,error:e.message};}finally{nativeTransition=false;} });
+handleDesktop('app:quit', async () => { try{nativeTransition=true;await nativeAppView?.dispose();if (mainWindow) { mainWindow.__allowClose = true; mainWindow.close(); } app.quit();return {ok:true};}catch(e){return {ok:false,error:e.message};}finally{nativeTransition=false;} });
 handleDesktop('window:toggle-fullscreen', () => { if (mainWindow) mainWindow.setFullScreen(!mainWindow.isFullScreen()); return mainWindow ? mainWindow.isFullScreen() : false; });

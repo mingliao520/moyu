@@ -39,6 +39,7 @@ const glyph = (() => {
     layout: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16M9 11h12',
     database: 'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0Zm0 0v12a8 3 0 1 0 16 0V6M4 12a8 3 0 1 0 16 0',
     reset: 'M3 4v6h6M3.5 10a8.5 8.5 0 1 1 1.3 7',
+    customApp: 'M3 5h18v14H3ZM3 9h18M6 7h.01M9 7h.01M8 12h8v4H8Z',
     video: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM10 9l5 3-5 3Z',
     play: 'M7 4l13 8-13 8Z',
     pause: 'M8 5v14M16 5v14',

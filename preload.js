@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('moyu', {
   configureWindow: (options) => ipcRenderer.invoke('window:configure', options),
   dragWindow: (command, edge) => ipcRenderer.invoke('window:drag', command, edge),
   onWindowChanged: (callback) => ipcRenderer.on('window:changed', (_event, options) => callback(options)),
+  nativeAppControl: (command,data,id) => ipcRenderer.invoke('native-app:control',command,data,id),
+  onNativeAppState: callback => ipcRenderer.on('native-app:state',(_event,state)=>callback(state)),
   videoControl: (command, data) => ipcRenderer.invoke('video:control', command, data),
   onVideoState: (callback) => ipcRenderer.on('video:state', (_event, state) => callback(state)),
   configNotice: () => ipcRenderer.invoke('config:notice'),
