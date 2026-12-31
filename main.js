@@ -5,7 +5,7 @@ const popupStyles = require('./src/popup');
 const { checkDirectory, preparePath, storageError } = require('./src/storage');
 const { pathToFileURL } = require('node:url');
 const { createVideoView } = require('./src/video-view');
-const { windowOptions, createDesktopWindow } = require('./src/desktop-window');
+const { minimumSize, windowOptions, createDesktopWindow } = require('./src/desktop-window');
 const desktopURL = pathToFileURL(path.join(__dirname, 'src/index.html')).href;
 
 let mainWindow;
@@ -104,11 +104,15 @@ function saveConfig(value) {
   } catch (error) { return { ok: false, error: error.message }; }
 }
 function createWindow() {
-  desktopWindow = createDesktopWindow(screen, readConfig().desktop.window);
+  const initial = readConfig().desktop.window;
+  desktopWindow = createDesktopWindow(screen, initial, options => {
+    mainWindow.webContents.send('window:changed', options);
+  });
   const workArea = desktopWindow.bounds();
   mainWindow = new BrowserWindow({
     x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height,
-    minWidth: 320, minHeight: 420, maximizable: false, frame: false, titleBarStyle: 'hidden',
+    minWidth: minimumSize.width, minHeight: minimumSize.height, resizable: !initial.locked,
+    maximizable: false, frame: false, titleBarStyle: 'hidden',
     autoHideMenuBar: true, skipTaskbar: true, show: false, backgroundColor: '#111827',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false }
   });
@@ -153,7 +157,7 @@ function handleDesktop(channel, handler) {
   });
 }
 handleDesktop('window:configure', (_event, options) => desktopWindow.configure(options));
-handleDesktop('window:drag', (_event, command) => desktopWindow.move(command));
+handleDesktop('window:drag', (_event, command, edge) => desktopWindow.move(command, edge));
 handleDesktop('video:control', (_event, command, data) => videoView.control(command, data));
 handleDesktop('config:load', () => readConfig());
 handleDesktop('config:save', (_event, value) => saveConfig(value));

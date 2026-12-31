@@ -4,7 +4,8 @@ const { pathToFileURL } = require('node:url');
 const { canCollect, withinFolder } = require('./src/storage');
 contextBridge.exposeInMainWorld('moyu', {
   configureWindow: (options) => ipcRenderer.invoke('window:configure', options),
-  dragWindow: (command) => ipcRenderer.invoke('window:drag', command),
+  dragWindow: (command, edge) => ipcRenderer.invoke('window:drag', command, edge),
+  onWindowChanged: (callback) => ipcRenderer.on('window:changed', (_event, options) => callback(options)),
   videoControl: (command, data) => ipcRenderer.invoke('video:control', command, data),
   onVideoState: (callback) => ipcRenderer.on('video:state', (_event, state) => callback(state)),
   loadConfig: () => ipcRenderer.invoke('config:load'),

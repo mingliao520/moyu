@@ -74,6 +74,7 @@ async function verify(win) {
   };
   await until(() => run('!!document.querySelector("#settingsButton")'), 'desktop ready');
   assert.deepEqual(win.getBounds(), area);
+  assert.equal(await run('document.getElementById("windowEdges").offsetWidth'), 0);
   await settings();
   assert.ok(
     await run('document.querySelector("[value=full]").checked && document.querySelector("#windowLocked").checked')
@@ -165,8 +166,92 @@ async function verify(win) {
   await save();
   assert.deepEqual(win.getBounds(), area);
   assert.deepEqual(read().window, { width: 'full', locked: true, position: null });
+  await settings();
+  await click('#windowLocked');
+  await save();
+  assert.equal(win.isResizable(), true);
+  const size = (width, height) => ({ width, height });
+  const corner = { x: 5, y: 5 };
+  const edgeAt = (point) => run(`document.elementFromPoint(${point.x},${point.y}).dataset.edge`);
+  assert.equal(await edgeAt(corner), 'nw');
+  await down(corner);
+  await move(100, 55);
+  assert.deepEqual(win.getBounds(), { x: 100, y: 55, width: 668, height: 649 });
+  await move(43, 36);
+  assert.deepEqual(win.getBounds(), { x: 143, y: 91, width: 625, height: 613 });
+  await run("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+  await up();
+  assert.deepEqual(win.getBounds(), area);
+  assert.equal(read().window.width, 'full');
+  await down(corner);
+  await move(143, 91);
+  await up();
+  const custom = { x: 143, y: 91, width: 625, height: 613 };
+  assert.deepEqual(win.getBounds(), custom);
+  await until(() => read().window.width === 'custom', 'corner drag saved');
+  assert.deepEqual(read().window.size, size(625, 613));
+  assert.equal(await edgeAt({ x: 620, y: 330 }), 'e');
+  await down({ x: 620, y: 330 });
+  await move(-34, 11);
+  await up();
+  assert.deepEqual(win.getBounds(), { ...custom, width: 591 });
+  await down({ x: 275, y: 608 });
+  await move(18, -58);
+  await up();
+  assert.deepEqual(win.getBounds(), { ...custom, width: 591, height: 555 });
+  const blank = await run(`(()=>{
+    for (let x=innerWidth-12; x>12; x-=10) for(let y=14;y<innerHeight-12;y+=10) {
+      if(document.elementFromPoint(x,y).id==='desktopItems')return {x,y};
+    }
+  })()`);
+  assert.ok(blank);
+  await down(blank);
+  await until(moving, 'custom desktop starts moving');
+  await move(-95, -66);
+  await up();
+  const free = { x: 48, y: 25, width: 591, height: 555 };
+  assert.deepEqual(win.getBounds(), free);
+  await settings();
+  assert.equal(await run('document.querySelector("input[name=windowWidth]:checked")'), null);
+  assert.equal(await run('document.querySelector("#sizeReadout").textContent'), '591 × 555');
+  await click('#windowLocked');
+  await save();
+  assert.deepEqual(win.getBounds(), free);
+  assert.equal(await edgeAt(corner), undefined);
+  assert.equal(win.isResizable(), false);
+  assert.equal(read().window.locked, true);
+  assert.deepEqual(read().window.size, size(591, 555));
+  const ready = new Promise((resolve) => wc.once('did-finish-load', resolve));
+  wc.reload();
+  await ready;
+  await until(() => run('!!document.querySelector("#settingsButton")'), 'custom desktop reload');
+  assert.deepEqual(win.getBounds(), free);
+  await settings();
+  await click('#windowLocked');
+  const enterSize = (width, height) =>
+    run(`(()=>{
+    const w=document.querySelector("#desktopWidth"), h=document.querySelector("#desktopHeight");
+    w.value=${width}; h.value=${height}; w.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  await enterSize(200, 20);
+  await click('#customSize button');
+  assert.deepEqual(win.getBounds(), free);
+  await enterSize(541, 478);
+  await click('#customSize button');
+  assert.deepEqual(win.getBounds(), { ...free, width: 541, height: 478 });
+  await enterSize(517, 492);
+  await save();
+  assert.deepEqual(win.getBounds(), { ...free, width: 517, height: 492 });
+  assert.deepEqual(read().window.size, size(517, 492));
+  await settings();
+  await click('#resetWindow');
+  assert.deepEqual(win.getBounds(), { x: 126, y: 106, width: 517, height: 492 });
+  await click('[value="half"]');
+  await save();
+  assert.deepEqual(win.getBounds(), { x: 384, y: 0, width: 384, height: 704 });
+  assert.deepEqual(read().window, { width: 'half', position: null, locked: false });
   console.log(
-    'Window smoke passed: width, independent locks, gestures, cancellation, restore and display changes'
+    'Window smoke passed: presets, free resize and drag, locks, cancellation, custom dimensions, reload and reset'
   );
 }
 app.once('browser-window-created', (_e, win) => {

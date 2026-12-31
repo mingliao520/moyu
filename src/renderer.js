@@ -51,6 +51,7 @@
     noteLauncher: '笔记入口',
   };
   const appRoot = $('app');
+  const windowEdges = $('windowEdges');
   const indicator = $('pageIndicator');
   const iconCache = new Map();
   let boxes = [];
@@ -1523,6 +1524,7 @@
           label: '保存设置',
           className: 'primary-button',
           run: async () => {
+            if (!(await applyWindowSize())) return;
             if (await saveNow()) {
               closeModal();
               notify('设置已保存');
@@ -1707,16 +1709,24 @@
     return `<div class="preference-list layout-settings">
       <section class="window-settings">
         <div class="width-row">
-          <div class="window-title">桌面宽度<button class="reset-link" id="resetWindow" title="桌面归位（Ctrl+Shift+Home）">${glyph('reset')}归位</button></div>
-          <div class="width-choices" role="radiogroup" aria-label="桌面宽度">
+          <div class="window-title">桌面大小<span id="sizeReadout"></span><button class="reset-link" id="resetWindow" title="桌面归位（Ctrl+Shift+Home）">${glyph('reset')}归位</button></div>
+          <div class="width-choices" role="radiogroup" aria-label="桌面大小预设">
             <label><input type="radio" name="windowWidth" value="full" ${d.window.width === 'full' ? 'checked' : ''}><span>全宽 100%</span></label>
             <label><input type="radio" name="windowWidth" value="half" ${d.window.width === 'half' ? 'checked' : ''}><span>半宽 50%</span></label>
           </div>
         </div>
         <label class="switch-row window-lock">
-          <span>锁定桌面位置<small>关闭后，长按桌面空白处 0.4 秒可拖动窗口。</small></span>
+          <span>锁定大小和位置<small>解锁后拖动边角缩放，长按空白处 0.4 秒移动。</small></span>
           <input type="checkbox" role="switch" id="windowLocked" ${d.window.locked ? 'checked' : ''} />
         </label>
+        <form id="customSize" class="custom-size" novalidate>
+          <span>自定义<span>尺寸</span></span>
+          <input id="desktopWidth" type="number" aria-label="桌面宽度" min="320" required>
+          <span>×</span>
+          <input id="desktopHeight" type="number" aria-label="桌面高度" min="420" required>
+          <span>px</span>
+          <button type="submit">应用</button>
+        </form>
       </section>
       <div class="preference-row">
         <div><label for="layoutType">布局方式</label><small>拖动桌面项目时对齐网格，或自由放置。</small></div>
@@ -1933,10 +1943,26 @@
       });
     }
     if (tab === 'layout') {
+      syncWindowControls();
+      on('customSize', 'submit', (event) => {
+        event.preventDefault();
+        applyWindowSize();
+      });
+      on('customSize', 'input', (event) => {
+        event.stopPropagation();
+        $('customSize').dataset.edited = 'true';
+      });
       for (const choice of modalLayer.querySelectorAll('input[name="windowWidth"]')) {
         choice.onchange = () => configureWindow({ width: choice.value, position: null });
       }
-      on('windowLocked', 'change', (e) => configureWindow({ locked: e.target.checked }));
+      on('windowLocked', 'change', async (e) => {
+        const locked = e.target.checked;
+        if (locked && !(await applyWindowSize())) {
+          e.target.checked = false;
+          return;
+        }
+        configureWindow({ locked });
+      });
       on('resetWindow', 'click', resetWindow);
       refreshRange($('iconSize'), 'px');
       on('layoutType', 'change', (e) => {
@@ -2007,21 +2033,69 @@
     }
   }
 
+  // The window and the desktop's contents have independent locks.
+  function syncWindowControls() {
+    const options = config.desktop.window;
+    windowEdges.classList.toggle('hidden', options.locked);
+    if (!$('customSize')) return;
+    $('windowLocked').checked = options.locked;
+    $('customSize').classList.toggle('hidden', options.locked);
+    delete $('customSize').dataset.edited;
+    for (const choice of modalLayer.querySelectorAll('input[name="windowWidth"]')) {
+      choice.checked = choice.value === options.width;
+    }
+    showWindowSize();
+  }
+  function showWindowSize() {
+    const dimensions = innerWidth + ' × ' + innerHeight;
+    windowEdges.dataset.dimensions = dimensions;
+    if (!$('customSize')) return;
+    $('sizeReadout').textContent = dimensions;
+    if (!$('customSize').dataset.edited) {
+      $('desktopWidth').value = innerWidth;
+      $('desktopHeight').value = innerHeight;
+    }
+  }
+  async function applyWindowSize() {
+    if (!$('customSize')?.dataset.edited || config.desktop.window.locked) return true;
+    const w = $('desktopWidth'),
+      h = $('desktopHeight');
+    if (!w.checkValidity() || !h.checkValidity()) {
+      notify('请输入整数，宽度至少 320，高度至少 420');
+      (!w.checkValidity() ? w : h).select();
+      return false;
+    }
+    const size = { width: w.valueAsNumber, height: h.valueAsNumber };
+    await configureWindow({ width: 'custom', size });
+    return true;
+  }
   async function configureWindow(changes) {
     cancelWindowGesture?.();
-    const options = config.desktop.window;
-    Object.assign(options, changes);
-    await window.moyu.configureWindow(options);
+    const next = { ...config.desktop.window, ...changes };
+    config.desktop.window = next;
+    const actual = await window.moyu.configureWindow(next);
+    if (config.desktop.window !== next) return;
+    config.desktop.window = actual;
+    syncWindowControls();
     debounceSave();
   }
+  window.moyu.onWindowChanged((options) => {
+    if (!config) return;
+    config.desktop.window = options;
+    syncWindowControls();
+    debounceSave();
+  });
   function resetWindow() {
     configureWindow({ position: null });
     notify('桌面已归位');
   }
 
-  // Capture only bare wallpaper. Icons, controls and widget gestures keep
-  // their original behavior regardless of the desktop window lock.
-  appRoot.addEventListener('pointerdown', (event) => {
+  // Drag the border immediately. Only the bare wallpaper needs a long press.
+  // Use pointer capture so dragging faster than the window can follow is safe.
+  appRoot.addEventListener('pointerdown', beginWindowGesture);
+  windowEdges.addEventListener('pointerdown', beginWindowGesture);
+  function beginWindowGesture(event) {
+    const edge = event.target.dataset.edge;
     if (
       busy ||
       !config ||
@@ -2030,38 +2104,41 @@
       event.button !== 0 ||
       !event.isPrimary ||
       !menu.classList.contains('hidden') ||
-      ![appRoot, desktop, desktopItems].includes(event.target)
+      (!edge && ![appRoot, desktop, desktopItems].includes(event.target))
     )
       return;
+    const target = edge ? event.target : appRoot;
     const { pointerId, clientX, clientY } = event;
     const controller = new AbortController();
     const options = { signal: controller.signal };
-    let moving = false;
-    let frame = 0;
-    const timer = setTimeout(() => {
+    let moving = false,
+      frame = 0,
+      timer;
+    function start() {
       moving = true;
-      appRoot.classList.add('moving-window');
-      window.moyu.dragWindow('start');
-    }, 400);
+      if (edge) {
+        showWindowSize();
+        windowEdges.classList.add('sizing');
+      } else appRoot.classList.add('moving-window');
+      window.moyu.dragWindow('start', edge);
+    }
     function finish(commit) {
       clearTimeout(timer);
       cancelAnimationFrame(frame);
       controller.abort();
       cancelWindowGesture = null;
       appRoot.classList.remove('moving-window');
-      if (appRoot.hasPointerCapture(pointerId)) appRoot.releasePointerCapture(pointerId);
-      if (!moving) return;
-      const prefs = config.desktop.window;
-      window.moyu.dragWindow(commit ? 'end' : 'cancel').then((position) => {
-        if (position && prefs === config.desktop.window) {
-          prefs.position = position;
-          debounceSave();
-        }
-      });
+      windowEdges.classList.remove('sizing');
+      if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+      if (moving) window.moyu.dragWindow(commit ? 'end' : 'cancel');
     }
     cancelWindowGesture = () => finish(false);
-    appRoot.setPointerCapture(pointerId);
-    appRoot.addEventListener(
+    target.setPointerCapture(pointerId);
+    if (edge) {
+      event.preventDefault();
+      start();
+    } else timer = setTimeout(start, 400);
+    target.addEventListener(
       'pointermove',
       (e) => {
         if (e.pointerId !== pointerId) return;
@@ -2079,7 +2156,7 @@
       options
     );
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-      appRoot.addEventListener(
+      target.addEventListener(
         name,
         (e) => {
           if (e.pointerId === pointerId) finish(name === 'pointerup');
@@ -2088,10 +2165,11 @@
       );
     }
     window.addEventListener('blur', cancelWindowGesture, options);
-    window.addEventListener('resize', cancelWindowGesture, options);
-    appRoot.addEventListener('contextmenu', cancelWindowGesture, options);
-  });
+    if (!edge) window.addEventListener('resize', cancelWindowGesture, options);
+    target.addEventListener('contextmenu', cancelWindowGesture, options);
+  }
   function renderAll() {
+    syncWindowControls();
     explorer.close();
     searchQuery = '';
     pageIndex = 0;
@@ -2102,23 +2180,25 @@
   function clearSearch() {
     setQuery('');
   }
-  appRoot.addEventListener('contextmenu', (e) => {
+  document.addEventListener('contextmenu', (e) => {
+    if (appRoot.inert || (!appRoot.contains(e.target) && !windowEdges.contains(e.target))) return;
     if (e.defaultPrevented || e.target.closest('.widget,.desktop-item,.explorer,.context-menu,.desktop-edge'))
       return;
     e.preventDefault();
     showDesktopMenu(e.clientX, e.clientY);
   });
   // The wallpaper outside the inset grid also accepts clicks and drops.
-  const isDesktopTarget = (target) => target === appRoot || desktop.contains(target);
+  const isDesktopTarget = (target) =>
+    !appRoot.inert && (target === appRoot || desktop.contains(target) || windowEdges.contains(target));
   appRoot.addEventListener('click', (event) => {
     if (!isDesktopTarget(event.target) || event.target.closest('.desktop-item,.desktop-edge')) return;
     selectedId = null;
     desktopItems.querySelector('.selected')?.classList.remove('selected');
   });
-  appRoot.addEventListener('dragover', (e) => {
+  document.addEventListener('dragover', (e) => {
     if (isDesktopTarget(e.target)) e.preventDefault();
   });
-  appRoot.addEventListener('drop', async (e) => {
+  document.addEventListener('drop', async (e) => {
     if (!isDesktopTarget(e.target)) return;
     e.preventDefault();
     const rect = desktopItems.getBoundingClientRect();
@@ -2228,6 +2308,7 @@
   }
   let frame;
   window.addEventListener('resize', () => {
+    showWindowSize();
     cancelWidgetGesture?.();
     closeProfileSearch();
     cancelAnimationFrame(frame);

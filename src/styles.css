@@ -24,6 +24,24 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 .todo-form:focus-within { border-color: #aaaaff; background: #212845b8; }
 .app.moving-window, .app.moving-window * { cursor: grabbing !important; }
 #desktopItems { touch-action: none; }
+/* Keep the resize targets in the existing wallpaper margin. They also work
+   with settings open and on frameless platforms without native hit testing. */
+#windowEdges { position: fixed; inset: 0; z-index: 110; pointer-events: none; }
+#windowEdges i { position: absolute; pointer-events: auto; touch-action: none; width: 12px; height: 12px; }
+#windowEdges [data-edge="n"] { inset: 0 12px auto; width: auto; height: 8px; cursor: ns-resize; }
+#windowEdges [data-edge="s"] { inset: auto 12px 0; width: auto; height: 8px; cursor: ns-resize; }
+#windowEdges [data-edge="w"] { inset: 12px auto 12px 0; width: 8px; height: auto; cursor: ew-resize; }
+#windowEdges [data-edge="e"] { inset: 12px 0 12px auto; width: 8px; height: auto; cursor: ew-resize; }
+#windowEdges [data-edge="nw"] { top: 0; left: 0; cursor: nwse-resize; }
+#windowEdges [data-edge="ne"] { top: 0; right: 0; cursor: nesw-resize; }
+#windowEdges [data-edge="sw"] { bottom: 0; left: 0; cursor: nesw-resize; }
+#windowEdges [data-edge="se"] { bottom: 0; right: 0; cursor: nwse-resize; }
+#windowEdges:has(i:hover), #windowEdges.sizing { box-shadow: inset 0 0 0 2px #b8aeffc9; }
+#windowEdges.sizing::after {
+  content: attr(data-dimensions); position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  border-radius: 10px; padding: 7px 14px; background: #0f152ee8; color: white; font-variant-numeric: tabular-nums;
+  border: 1px solid #ffffff30; box-shadow: 0 6px 24px #0004;
+}
 .desktop { position: absolute; inset: 8px; outline: none !important; }
 .desktop-items, .widgets { position: absolute; inset: 0; }
 .desktop-item { position: absolute; padding: 6px 3px; display: flex; flex-direction: column; align-items: center; gap: 4px; border-radius: 15px; cursor: default; transition: background .16s; }

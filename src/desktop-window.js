@@ -1,21 +1,44 @@
-// BrowserWindow bounds and Electron screen coordinates are both in DIPs.
-// Keep these preferences separate from the desktop icon/widget layout lock.
+// Electron's cursor and BrowserWindow bounds use device-independent pixels.
+// Only presets follow the display size. A resized desktop keeps its own dimensions.
+const minimumSize = { width: 320, height: 420 };
+const edges = new Set(['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw']);
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, Math.round(n)));
+
 function windowOptions(input) {
   const p = input?.position;
-  const valid = Number.isFinite(p?.x) && Number.isFinite(p?.y) && Number.isInteger(p?.displayId);
-  return {
+  const valid =
+    Number.isFinite(p?.x) &&
+    Math.abs(p.x) < 1 &&
+    Number.isFinite(p?.y) &&
+    Math.abs(p.y) < 1 &&
+    Number.isInteger(p.displayId);
+  const options = {
     width: input?.width === 'half' ? 'half' : 'full',
     locked: input?.locked !== false,
     position: valid ? { displayId: p.displayId, x: p.x, y: p.y } : null,
   };
+  const size = input?.size;
+  if (
+    input?.width === 'custom' &&
+    Number.isFinite(size?.width) &&
+    Number.isFinite(size?.height) &&
+    size.width > 0 &&
+    size.height > 0
+  ) {
+    options.width = 'custom';
+    options.size = {
+      width: Math.max(minimumSize.width, Math.round(size.width)),
+      height: Math.max(minimumSize.height, Math.round(size.height)),
+    };
+  }
+  return options;
 }
 
-// A full-height desktop must be allowed to move vertically too. Keep the
-// majority of the window reachable, even when a saved screen has disappeared.
+// Allow the desktop to slide past the edges, leaving a small reachable patch.
 function constrain(point, size, area) {
   const axis = (n, origin, space, length) => {
-    const visible = Math.min(space, Math.ceil(length * 0.65));
-    return Math.round(Math.max(origin + visible - length, Math.min(origin + space - visible, n)));
+    const visible = Math.min(space, length, 96);
+    return clamp(n, origin + visible - length, origin + space - visible);
   };
   return {
     x: axis(point.x, area.x, area.width, size.width),
@@ -23,18 +46,43 @@ function constrain(point, size, area) {
   };
 }
 function windowBounds(area, options) {
-  const width = options.width === 'half' ? Math.max(1, Math.round(area.width / 2)) : area.width;
-  const size = { width, height: area.height };
+  const custom = options.width === 'custom' && options.size;
+  const width = custom
+    ? Math.min(custom.width, area.width)
+    : options.width === 'half'
+      ? Math.max(1, Math.round(area.width / 2))
+      : area.width;
+  const height = custom ? Math.min(custom.height, area.height) : area.height;
   const p = options.position;
   const point = p
     ? { x: area.x + p.x * area.width, y: area.y + p.y * area.height }
-    : { x: area.x + area.width - width, y: area.y };
-  return { ...size, ...constrain(point, size, area) };
+    : { x: area.x + (area.width - width) / (custom ? 2 : 1), y: area.y + (area.height - height) / 2 };
+  return { width, height, ...constrain(point, { width, height }, area) };
 }
 
-function createDesktopWindow(screen, initial) {
+// Always work from the initial rectangle, so hitting the minimum doesn't
+// displace the stationary edge or compound a delta on the next pointer event.
+function resizeBounds(original, edge, dx, dy, area) {
+  const box = { ...original };
+  if (edge.includes('w') || edge.includes('e')) {
+    const west = edge.includes('w');
+    box.width = clamp(original.width + (west ? -dx : dx), minimumSize.width, area.width);
+    if (west) box.x += original.width - box.width;
+  }
+  if (edge.includes('n') || edge.includes('s')) {
+    const north = edge.includes('n');
+    box.height = clamp(original.height + (north ? -dy : dy), minimumSize.height, area.height);
+    if (north) box.y += original.height - box.height;
+  }
+  return box;
+}
+
+const resized = (a, b) => a.width !== b.width || a.height !== b.height;
+const changed = (a, b) => resized(a, b) || a.x !== b.x || a.y !== b.y;
+
+function createDesktopWindow(screen, initial, onChange = () => {}) {
   let options = windowOptions(initial);
-  let win, drag;
+  let win, drag, nativeStart;
   const displayForWindow = () => {
     const saved = options.position && screen.getAllDisplays().find((d) => d.id === options.position.displayId);
     return (
@@ -44,21 +92,69 @@ function createDesktopWindow(screen, initial) {
         : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()))
     );
   };
-  const bounds = () => windowBounds(displayForWindow().workArea, options);
+  const bounds = () => {
+    const display = displayForWindow();
+    const missing = options.position && options.position.displayId !== display.id;
+    return windowBounds(
+      display.workArea,
+      missing && options.width === 'custom' ? { ...options, position: null } : options
+    );
+  };
   function fit() {
     if (!win || win.isDestroyed() || win.isFullScreen()) return;
-    drag = null;
-    win.setBounds(bounds());
+    drag = nativeStart = null;
+    const next = bounds();
+    if (changed(win.getBounds(), next)) win.setBounds(next);
   }
   function configure(next) {
+    const prev = options;
     options = windowOptions(next);
+    if (win && prev.locked !== options.locked) win.setResizable(!options.locked);
+    // An explicit size edit may grow a previously moved window past the
+    // monitor edge. Keep it visible without restricting subsequent drags.
+    if (options.size && (!prev.size || resized(prev.size, options.size))) {
+      const display = displayForWindow();
+      const area = display.workArea;
+      const box = windowBounds(area, options);
+      options.size = { width: box.width, height: box.height };
+      if (options.position) {
+        options.position = {
+          displayId: display.id,
+          x: clamp(box.x - area.x, 0, area.width - box.width) / area.width,
+          y: clamp(box.y - area.y, 0, area.height - box.height) / area.height,
+        };
+      }
+    }
     fit();
     return options;
   }
-  function move(command) {
+  function remember(original, display, custom) {
+    const actual = win.getBounds();
+    if (!changed(original, actual)) return null;
+    const area = display.workArea;
+    if (custom && resized(original, actual)) {
+      options.width = 'custom';
+      options.size = { width: actual.width, height: actual.height };
+    }
+    options.position = {
+      displayId: display.id,
+      x: (actual.x - area.x) / area.width,
+      y: (actual.y - area.y) / area.height,
+    };
+    onChange(windowOptions(options));
+    return options.position;
+  }
+  function move(command, edge) {
     if (options.locked || !win || win.isDestroyed() || win.isFullScreen()) return null;
     if (command === 'start') {
-      drag = { mouse: screen.getCursorScreenPoint(), original: win.getBounds() };
+      if (drag || (edge !== undefined && !edges.has(edge))) return null;
+      nativeStart = null;
+      drag = {
+        mouse: screen.getCursorScreenPoint(),
+        original: win.getBounds(),
+        edge,
+        display: displayForWindow(),
+      };
       return null;
     }
     if (!drag) return null;
@@ -70,48 +166,52 @@ function createDesktopWindow(screen, initial) {
     if (command !== 'move' && command !== 'end') return null;
     const { mouse, original } = drag;
     const cursor = screen.getCursorScreenPoint();
-    const display = screen.getDisplayNearestPoint(cursor);
+    const display = drag.edge ? drag.display : screen.getDisplayNearestPoint(cursor);
     const area = display.workArea;
-    // On crossing monitors only rescale once, when the button is released.
-    const size = command === 'end' ? windowBounds(area, options) : original;
-    const point = constrain(
-      {
-        x: cursor.x - ((mouse.x - original.x) * size.width) / original.width,
-        y: cursor.y - ((mouse.y - original.y) * size.height) / original.height,
-      },
-      size,
-      area
-    );
-    const current = win.getBounds();
-    const moved = current.x !== point.x || current.y !== point.y;
-    if (command === 'move') {
-      if (moved) win.setPosition(point.x, point.y);
-      return null;
+    let next;
+    if (drag.edge) {
+      next = resizeBounds(original, drag.edge, cursor.x - mouse.x, cursor.y - mouse.y, area);
+    } else {
+      // Keep the same grab point when changing monitors. Presets adapt only
+      // on crossing displays, never when releasing a custom-sized window.
+      const size = command === 'end' && display.id !== drag.display.id ? windowBounds(area, options) : original;
+      const point = constrain(
+        {
+          x: cursor.x - ((mouse.x - original.x) * size.width) / original.width,
+          y: cursor.y - ((mouse.y - original.y) * size.height) / original.height,
+        },
+        size,
+        area
+      );
+      next = { ...size, ...point };
     }
+    const current = win.getBounds();
+    if (resized(current, next)) win.setBounds(next);
+    else if (current.x !== next.x || current.y !== next.y) win.setPosition(next.x, next.y);
+    if (command !== 'end') return null;
+    const sizing = !!drag.edge;
     drag = null;
-    if (moved || current.width !== size.width || current.height !== size.height)
-      win.setBounds({ ...size, ...point });
-    if (
-      point.x === original.x &&
-      point.y === original.y &&
-      size.width === original.width &&
-      size.height === original.height
-    )
-      return null;
-    const actual = win.getBounds();
-    options.position = {
-      displayId: display.id,
-      x: (actual.x - area.x) / area.width,
-      y: (actual.y - area.y) / area.height,
-    };
-    return options.position;
+    return remember(original, display, sizing);
   }
   function attach(window) {
     win = window;
-    win.on('will-move', (event) => {
-      if (options.locked) event.preventDefault();
-    });
-    win.on('will-resize', (event) => event.preventDefault());
+    // Windows may take the outermost pixels for native frame hit testing.
+    // Only a user-initiated resize/move starts a native gesture. Preset
+    // changes and setBounds() calls must never become custom sizes.
+    function beginNative(event) {
+      if (options.locked || drag || win.isFullScreen()) return event.preventDefault();
+      nativeStart ??= win.getBounds();
+    }
+    function endNative() {
+      if (!nativeStart) return;
+      const original = nativeStart;
+      nativeStart = null;
+      if (!options.locked && !drag) remember(original, screen.getDisplayMatching(win.getBounds()), true);
+    }
+    win.on('will-move', beginNative);
+    win.on('will-resize', beginNative);
+    win.on('moved', endNative);
+    win.on('resized', endNative);
     win.webContents.on('did-start-navigation', (_event, _url, inPlace, main) => {
       if (main && !inPlace && drag) move('cancel');
     });
@@ -119,4 +219,4 @@ function createDesktopWindow(screen, initial) {
   return { bounds, attach, fit, configure, move };
 }
 
-module.exports = { windowOptions, windowBounds, createDesktopWindow };
+module.exports = { minimumSize, windowOptions, windowBounds, createDesktopWindow };
