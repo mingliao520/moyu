@@ -54,6 +54,7 @@
     settings: '设置',
     favorites: '常用项目',
     video: '视频小窗',
+    customApp: '自定义组件',
     newFolder: '新建文件夹',
     todoLauncher: '待办入口',
     noteLauncher: '笔记入口',
@@ -101,7 +102,7 @@
     busy = true;
     appRoot.inert = modalLayer.inert = true;
     try {
-      if (await saveNow()) await window.moyu[action]();
+      if (await saveNow()) {const result=await window.moyu[action]();if(result?.ok===false)notify('操作失败：'+result.error,6000);}
     } catch (error) {
       notify('操作失败：' + error.message);
     } finally {
@@ -253,7 +254,7 @@
     if (!layout) {
       // Dispersed custom placements can consume every cell on smaller screens.
       boxes = widgetLayout(
-        visibleWidgets().map((w) => (w.type === 'video' ? w : { type: w.type, visible: w.visible })),
+        visibleWidgets().map((w) => (['video','customApp'].includes(w.type) ? w : { type: w.type, visible: w.visible })),
         width,
         height,
         config.desktop.mode
@@ -1228,6 +1229,7 @@
   });
 
   let todoDraft = '';
+  const nativeAppWidget=createNativeAppWidget({notify,escapeHtml,openModal,closeModal,getSceneId:currentSceneId,debounceSave});
   function renderWidgets() {
     cancelWidgetGesture?.();
     closeProfileSearch();
@@ -1307,6 +1309,9 @@
             renderCalendar();
           };
         });
+      } else if (type === 'customApp') {
+        tools.innerHTML='<button data-native-app="release" class="hidden" title="释放为独立窗口">释放</button>';
+        body.innerHTML='<div class="native-app-home"><div class="native-app-last"></div><button data-native-app="choose" class="primary-button">选择应用窗口</button><button data-native-app="launch" class="secondary-button">启动 EXE / 快捷方式</button><small>拖动标题栏移动，右下角调整大小</small></div><div class="native-app-stage hidden"></div>';
       } else if (type === 'system') {
         window.moyu.systemInfo().then((info) => {
           body.textContent = `v${info.version} · ${info.platform} / ${info.arch}`;
@@ -1322,6 +1327,7 @@
       config.widgets.find((w) => w.type === 'video'),
       compact()||mediaPaused||retainVideo
     );
+    nativeAppWidget.mount(widgets.querySelector('.widget.customApp'),config.widgets.find(w=>w.type==='customApp'));
     renderUsername();
     renderTodoList();
     renderCalendar();
@@ -1439,7 +1445,8 @@
     renderWidgets();
     debounceSave();
   }
-  function hideWidget(widget) {
+  async function hideWidget(widget) {
+    if(widget.type==='customApp' && !(await nativeAppWidget.release()))return;
     if(widget.type==='video'){retainVideo=false;player.reset();}
     updateWidgetState(widget, { visible: false });
     notify('已隐藏，可右键桌面选择“添加组件”恢复');
@@ -1462,6 +1469,7 @@
       settings: '外观、布局与退出',
       favorites: '固定常用快捷方式',
       video: '抖音、哔哩哔哩',
+      customApp: '嵌入 Windows 应用真实窗口',
       newFolder: '创建收纳文件夹',
       todoLauncher: '一键打开待办事项',
       noteLauncher: '一键打开快速笔记',
@@ -1490,7 +1498,7 @@
       btn.onclick = () => {
         const w = config.widgets.find((v) => v.type === btn.dataset.addWidget);
         const fresh = w.visible === false && !w.position && !w.anchor && !w.size && !config.desktop.locked;
-        if (fresh && w.type !== 'video') {
+        if (fresh && !['video','customApp'].includes(w.type)) {
           const area = desktop.getBoundingClientRect();
           const sizes = {
             date: [235, 120],
@@ -1531,10 +1539,10 @@
       const w = config.widgets.find((w) => w.type === box.type);
       w.position = { x: box.x / width, y: box.y / height };
       if (box.type === resized || (!w.collapsed && $(box.type + 'Template'))) w.size = { w: box.w, h: box.h };
-      if (box.type === 'video') {
+      if (['video','customApp'].includes(box.type)) {
         // A floating move or resize never needs a desktop reflow.
         Object.assign(old, box);
-        setRect(widgets.querySelector('.video'), box);
+        setRect(widgets.querySelector(`[data-type="${box.type}"]`), box);
         debounceSave();
         return;
       }
@@ -1548,7 +1556,7 @@
     });
     if (mismatch) {
       for (const box of next) {
-        if (box.type === 'video') continue;
+        if (['video','customApp'].includes(box.type)) continue;
         const w = config.widgets.find((w) => w.type === box.type);
         w.position = { x: box.x / width, y: box.y / height };
         if (!w.collapsed && w.size) w.size = { w: box.w, h: box.h };
@@ -1581,6 +1589,7 @@
       );
     };
     const actions = [{ label: widget.collapsed ? '展开组件' : '收起组件', run: () => collapseWidget(widget) }];
+    if(widget.type==='customApp')actions.push({label:'释放应用窗口',run:()=>nativeAppWidget.release()},{label:'选择应用窗口',run:()=>nativeAppWidget.choose()});
     if (widget.type === 'video' && !widget.collapsed) {
       actions.push({ label: player.maximized() ? '还原窗口' : '最大化', run: player.toggleMaximize });
     }
@@ -1610,8 +1619,8 @@
     const grip = el.querySelector('.widget-grip');
     const header = el.querySelector('.widget-header');
     const action = el.querySelector('.utility-handle');
-    const floating = widget.type === 'video';
-    const locked = () => (floating ? player.maximized() : config.desktop.locked||compact());
+    const floating = ['video','customApp'].includes(widget.type);
+    const locked = () => (widget.type==='video' ? player.maximized() : config.desktop.locked||compact());
     // A drag starting on a launcher must not also click it on release.
     let dragged = false;
     if (action) {
@@ -2054,9 +2063,10 @@
     };
     if (tab === 'widgets') {
       modalLayer.querySelectorAll('[data-widget]').forEach((input) => {
-        input.onchange = () => {
+        input.onchange = async () => {
+          if(input.dataset.widget==='customApp'&&!input.checked&&!(await nativeAppWidget.release())){input.checked=true;return;}
           config.widgets.find((w) => w.type === input.dataset.widget).visible = input.checked;
-          renderWidgets();
+          renderWidgets();debounceSave();
         };
       });
       $('restoreLayout').onclick = () => {

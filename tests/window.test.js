@@ -248,7 +248,7 @@ test('custom dimensions are validated for saved and typed values', () => {
 
 test('half-width workspaces retain a shortcut row and reachable pagination', () => {
   const widgets = Object.keys(minimum)
-    .filter((type) => type !== 'video')
+    .filter((type) => !['video','customApp'].includes(type))
     .map((type) => ({ type }));
   const items = Array.from({ length: 35 }, (_, id) => ({ id }));
   for (const width of [304, 368, 496, 560, 569, 570, 624, 667, 944]) {
