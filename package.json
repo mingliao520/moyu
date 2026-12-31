@@ -1,6 +1,6 @@
 {
   "name": "moyu-desktop",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "description": "桌面摸鱼 - 桌面式个人工作收纳盒",
   "main": "main.js",
   "author": "mingliao520",
@@ -12,6 +12,7 @@
     "test:wallpaper": "electron tests/wallpaper-smoke.js",
     "test:window": "electron tests/window-smoke.js",
     "test:video": "electron tests/video-smoke.js",
+    "test:upgrade": "electron tests/upgrade-smoke.js",
     "dev": "electron . --dev",
     "start": "electron .",
     "build": "node scripts/build.js",
@@ -36,7 +37,8 @@
       "preload.js",
       "src/**/*",
       "package.json",
-      "README.md"
+      "README.md",
+      "build/icon.ico"
     ],
     "asar": true,
     "win": {

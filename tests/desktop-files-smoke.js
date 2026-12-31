@@ -107,7 +107,7 @@ app.once('browser-window-created', (_event, win) => {
     try {
       await resize(1366, 768);
       await ready();
-      await menu(tool, '重命名');
+      await menu(tool, '重命名快捷方式');
       assert.deepEqual(await run('[document.activeElement.id,document.activeElement.selectionEnd]'), [
         'renameName',
         4,
@@ -144,6 +144,8 @@ app.once('browser-window-created', (_event, win) => {
       const copy = path.join(saveTo, '相册.png');
       await until(() => read().items[1].target === copy);
       assert.equal(fs.readFileSync(copy, 'utf8'), fs.readFileSync(image, 'utf8'));
+      await click('[data-modal-action="0"]');
+      assert.equal(read().items[1].sourcePath,image);
       picks = [doc];
       await click('#addButton');
       await click('#chooseTarget');
@@ -160,8 +162,9 @@ app.once('browser-window-created', (_event, win) => {
       await until(() => read().items.length === 6);
       assert.equal(read().items.at(-1).target, exe);
       assert.equal(read().items.at(-2).target, path.join(saveTo, '相册 (2).png'));
-      assert.match(await run('document.querySelector("#toast").textContent'), /失败 1 个/);
-      await menu(folder, '重命名');
+      assert.match(await run('document.querySelector("#modalTitle").textContent'), /收纳失败 1 项/);
+      await click('[data-modal-action="0"]');
+      await menu(folder, '重命名快捷方式');
       await rename('收藏');
       await click(folder);
       assert.equal(await run('document.querySelector("#explorerTitle").textContent'), '收藏');
@@ -231,7 +234,7 @@ app.once('browser-window-created', (_event, win) => {
       await click(submit);
       await until(() => read().items.length === 9);
       assert.equal(read().items.at(-1).target, doc);
-      await menu(pic, '删除项目');
+      await menu(pic, '移除快捷方式');
       await until(() => read().items.length === 8);
       assert.ok(fs.existsSync(copy));
       assert.equal(fs.readFileSync(exe, 'utf8'), 'test Tool.exe');

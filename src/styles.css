@@ -348,3 +348,40 @@ input, textarea, select { outline: 0; border: 0; background: none; }
 .match-icon :is(img,.folder-art) { width: 23px; height: 23px; object-fit: contain; }
 .match-name { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .profile-no-match { color: var(--muted); font-size: 13px; padding: 10px; text-align: center; }
+
+/* Compact view is a transient presentation, not a saved widget layout. */
+.compact-desktop .widget:not(.video) .widget-grip,
+.compact-desktop .widget:not(.video) .widget-controls {display:none}
+.compact-desktop .widget-title {font-size:12px;gap:4px;cursor:pointer}
+.compact-desktop .widget-title .glyph {font-size:14px}
+.compact-desktop .calendar .widget-tools {display:none}
+.compact-desktop .calendar .widget-body {overflow:hidden;padding:3px 6px 6px}
+.compact-desktop .calendar-grid {min-height:0;font-size:12px}
+.compact-desktop .todo .widget-body {padding:0 6px 5px;gap:4px}
+.compact-desktop .todo-form {height:26px}
+.compact-desktop .todo-list {overflow:hidden}
+.compact-todo {display:block;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%;font-size:12px;padding:3px}
+.compact-desktop .note .note-area {cursor:pointer;white-space:nowrap;overflow:hidden;line-height:1.2}
+.compact-desktop .note .widget-body {padding-bottom:4px}
+.compact-desktop .widget:not(.video) .widget-header {cursor:pointer}
+.match-name small {display:block;font-size:11px;color:#b8c4dc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px}
+.batch-progress {position:fixed;z-index:9999;left:8px;right:8px;bottom:8px;max-width:440px;background:#20283e;border:1px solid #7883a5;border-radius:12px;padding:12px;color:white;box-shadow:0 8px 24px #0007}
+.batch-head {display:flex;gap:8px;align-items:center}
+.batch-head strong {flex:1}
+.batch-head button {border:1px solid #a4acbf;padding:6px;border-radius:5px}
+.batch-progress progress {width:100%;margin-top:8px}
+.batch-progress p {font-size:12px;overflow-wrap:anywhere}
+.batch-progress.minimized p,.batch-progress.minimized progress {display:none}
+.selection-box {position:fixed;z-index:1000;pointer-events:none;border:1px solid #a4baff;background:#779aff30}
+.backup-entry,.repair-row {display:flex;width:100%;margin:8px 0;gap:6px;flex-direction:column}
+.repair-row select {max-width:100%}
+.full-calendar {display:grid;grid-template-columns:repeat(7,1fr);gap:5px;text-align:center}
+.full-calendar span {padding:7px 2px;border-radius:6px}
+.full-calendar .today-date {background:#8576df;color:white}
+#compactTodos label {display:flex;padding:10px 0;gap:8px}
+#compactNote {width:100%;min-height:140px;resize:vertical}
+.calendar.week-view .widget-tools {display:none}
+.calendar.week-view .widget-body {overflow:hidden;padding-bottom:5px}
+.calendar.week-view .calendar-grid {min-height:0}
+.todo.summary-view .todo-form {height:26px}
+.todo.summary-view .todo-list {overflow:hidden}

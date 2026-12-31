@@ -76,4 +76,32 @@ async function preparePath(source, directory) {
   }
 }
 
-module.exports = { canCollect, withinFolder, checkDirectory, preparePath, storageError };
+// Preserve hierarchy when a directory is relocated. Only exact relative paths
+// and bounded basename matches inside the chosen new root are eligible.
+async function repairCandidates(oldRoot,newRoot,items) {
+  if(typeof oldRoot!=='string'||typeof newRoot!=='string'||!path.isAbsolute(oldRoot)||!path.isAbsolute(newRoot)||!Array.isArray(items))throw Error('请选择完整的新旧目录');
+  const root=await fs.realpath(newRoot);
+  const wanted=new Set(items.map(i=>path.basename(i.target).toLowerCase()));
+  const matches=new Map(); let inspected=0;
+  async function visit(dir,depth) {
+    if(depth>12||inspected>=10000)return;
+    let entries;try{entries=await fs.readdir(dir,{withFileTypes:true});}catch{return;}
+    for(const e of entries){
+      if(++inspected>10000)break;
+      if(e.isSymbolicLink())continue;
+      const file=path.join(dir,e.name), key=e.name.toLowerCase();
+      if(wanted.has(key)){if(!matches.has(key))matches.set(key,[]);matches.get(key).push({file,folder:e.isDirectory()});}
+      if(e.isDirectory())await visit(file,depth+1);
+    }
+  }
+  await visit(root,0);
+  return Promise.all(items.map(async i=>{
+    const rel=path.relative(oldRoot,i.target), candidates=[];
+    if(rel&&!rel.startsWith('..'+path.sep)&&rel!=='..'&&!path.isAbsolute(rel)){
+      try{const target=await fs.realpath(path.join(root,rel));if(withinFolder(root,target)&&(await fs.stat(target)).isDirectory()===(i.type==='directory'))candidates.push(target);}catch{}
+    }
+    for(const m of matches.get(path.basename(i.target).toLowerCase())||[])if(m.folder===(i.type==='directory')&&!candidates.includes(m.file))candidates.push(m.file);
+    return {id:i.id,candidates};
+  }));
+}
+module.exports = { repairCandidates, canCollect, withinFolder, checkDirectory, preparePath, storageError };

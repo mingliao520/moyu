@@ -241,6 +241,9 @@ function createVideoView(win) {
         fit = data === true;
         if (status === 'ready') browser.send('player:options', { fit, suspended });
         break;
+      case 'pause':
+        if(status==='ready')browser.send('player:command','pause');
+        break;
       case 'play':
       case 'mute':
         if (status === 'ready' && !suspended) browser.send('player:command', command);
